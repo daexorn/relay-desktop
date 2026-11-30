@@ -22,16 +22,18 @@ class CodexResumeLifecycleTest(unittest.TestCase):
         spec.loader.exec_module(engine)
         thread = str(uuid.uuid4())
         run = SimpleNamespace(
+            sid=thread, owner=mock.Mock(), resume_cancelled=mock.Mock(),
             thread_id=None, initialized=False, linked_thread_id=thread, mode="manual",
             mcp_servers={}, model="default", cwd="/tmp", system_prompt="",
             _send_json=mock.Mock(), _load_relay_context=mock.Mock(),
             _rpc=mock.Mock(side_effect=[{}, {}, *[ValueError("thread already has an active writer")] * 5,
                                         {"thread": {"id": thread}}]),
         )
-        with mock.patch.object(engine, "has_native_session", return_value=True), mock.patch.object(engine.time, "sleep"):
-            with self.assertRaisesRegex(ValueError, "тред Codex"):
-                engine.CodexRun._ensure_thread(run)
+        run.resume_cancelled.is_set.return_value = False
+        with mock.patch.object(engine, "has_native_session", return_value=True):
             engine.CodexRun._ensure_thread(run)
+        run.owner.send.assert_called_once()
+        self.assertEqual(run.resume_cancelled.wait.call_count, 5)
         methods = [call.args[0] for call in run._rpc.call_args_list]
         self.assertEqual(methods.count("initialize"), 1)
         self.assertNotIn("thread/start", methods)
@@ -158,6 +160,33 @@ class CodexEngineTests(unittest.TestCase):
             binary=None,
         )
         self.addCleanup(self.host.close)
+
+    def test_busy_native_writer_waits_or_cancels_without_duplicate_turns(self):
+        self.codex_bin.write_text(FAKE_CODEX.replace('elif method == "thread/resume":',
+            'elif method == "thread/resume" and os.path.exists(os.path.join(params["cwd"], "held")):\n'
+            '        emit({"id":rid,"error":{"message":"thread already has an active writer"}})\n'
+            '    elif method == "thread/resume":'))
+        sid = str(uuid.uuid4())
+        self.host.codex["has_native_session"] = lambda ident: ident == sid
+        held = self.project / "held"
+        held.touch()
+        request = {"op":"prompt", "backend":"codex", "sid":sid, "cwd":str(self.project), "text":"first"}
+        waiting = lambda e: e.get("type") == "notice" and "в очереди" in e.get("message", "")
+        result = lambda e: e.get("type") == "claude" and e["data"].get("type") == "result"
+        self.host.dispatch(request)
+        self.wait_for(waiting)
+        self.host.runs[sid].stop()
+        canceled, _ = self.wait_for(result)
+        self.assertTrue(canceled["data"]["is_error"])
+        self.host.dispatch(dict(request, text="second"))
+        self.wait_for(waiting)
+        held.unlink()
+        completed, _ = self.wait_for(result)
+        self.assertFalse(completed["data"]["is_error"])
+        calls = [json.loads(line) for line in self.rpc_log.read_text().splitlines()]
+        turns = [m["params"] for m in calls if m.get("method") == "turn/start"]
+        self.assertEqual([t["input"][0]["text"] for t in turns], ["second"])
+        self.assertEqual(turns[0]["threadId"], sid)
 
     def test_switch_to_existing_codex_thread_sends_visible_relay_history_in_actual_turn(self):
         sid = str(uuid.uuid4())

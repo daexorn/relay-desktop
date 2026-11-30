@@ -2815,7 +2815,9 @@ class Bridge:
         with self.run_lock:
             for sid, run in list(self.runs.items()):
                 # Closing a cluster leader revokes its workers even between answers.
-                if not run.cluster_context and not run.busy and not run.background and not run.pending and now - run.last_activity >= IDLE_CLAUDE_SECONDS:
+                # An idle Codex app-server retains exclusive write access to the native thread.
+                idle_limit = 30 if getattr(run, "backend", None) == "codex" else IDLE_CLAUDE_SECONDS
+                if not run.cluster_context and not run.busy and not run.background and not run.pending and now - run.last_activity >= idle_limit:
                     run.close()
                     self.runs.pop(sid, None)
                     self._sync_materialized_vault(sid, keep_file=False)

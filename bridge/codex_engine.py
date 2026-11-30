@@ -602,6 +602,7 @@ class CodexRun:
         self.initialized = False
         self.active_turn_id = None
         self.turn_done = threading.Event()
+        self.resume_cancelled = threading.Event()
         self.turn_error = None
         self.stream_started = set()
         self.turn_text = []
@@ -1052,16 +1053,23 @@ class CodexRun:
                 params["model"] = chosen_model
             if cfg:
                 params["config"] = cfg
-            for delay in (0.15, 0.35, 0.7, 1.4, None):
+            delay = 0.25
+            notified = False
+            while not self.resume_cancelled.is_set():
                 try:
                     res = self._rpc("thread/resume", params, timeout=30)
                     break
                 except ValueError as error:
                     if "already has an active writer" not in str(error).lower():
                         raise
-                    if delay is None:
-                        raise ValueError("Этот тред Codex всё ещё открыт в другом процессе. Дождись его завершения и повтори отправку.") from error
-                    time.sleep(delay)
+                    if not notified:
+                        self.owner.send({"type": "notice", "sid": self.sid, "message":
+                            "Тред Codex занят. Сообщение в очереди и отправится после освобождения треда."})
+                        notified = True
+                    self.resume_cancelled.wait(delay)
+                    delay = min(delay * 2, 5.0)
+            else:
+                raise ValueError("Ожидание треда Codex отменено.")
             self.thread_id = (res.get("thread") or {}).get("id") or self.linked_thread_id
             self._load_relay_context(resumed=True)
         else:
@@ -1126,6 +1134,7 @@ class CodexRun:
                     self.condition.wait()
                 if self.closed:
                     return
+                self.resume_cancelled.clear()
                 text, images = self.inbox.popleft()
 
             self.turn_done.clear()
@@ -1136,6 +1145,8 @@ class CodexRun:
             error = None
             try:
                 self._ensure_thread()
+                if self.resume_cancelled.is_set():
+                    raise ValueError("Отправка отменена.")
                 mirror = not self.is_pure_native
                 if mirror:
                     self._append_shared(
@@ -1176,7 +1187,7 @@ class CodexRun:
 
             with self.condition:
                 self.turns = max(0, self.turns - 1)
-                if error:
+                if error and not self.resume_cancelled.is_set():
                     self.inbox.clear()
                     self.turns = 0
                 self.busy = self.turns > 0
@@ -1216,7 +1227,10 @@ class CodexRun:
         if getattr(self.owner, "desktop", None):
             self.owner.desktop.cancel(self.sid)
         with self.condition:
+            self.turns = max(0, self.turns - len(self.inbox))
+            self.busy = self.turns > 0
             self.inbox.clear()
+            self.resume_cancelled.set()
         for entry in list(self.pending.values()):
             entry["allow"] = False
             entry["event"].set()
@@ -1229,6 +1243,7 @@ class CodexRun:
 
     def close(self):
         self.closed = True
+        self.resume_cancelled.set()
         if getattr(self.owner, "cluster", None):
             self.owner.cluster.cancel(self.sid, revoke=True)
         if getattr(self.owner, "desktop", None):

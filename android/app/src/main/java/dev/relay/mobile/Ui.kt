@@ -589,6 +589,11 @@ fun PixelMascot(backend: String, size: Dp = 22.dp, modifier: Modifier = Modifier
         Image(androidx.compose.ui.res.painterResource(R.drawable.antigravity), null, modifier.size(size))
         return
     }
+    if (backend == "api") {
+        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_api_chip), null, modifier.size(size),
+            tint = backendColor("api", LocalPalette.current.light))
+        return
+    }
     val assets = androidx.compose.ui.platform.LocalContext.current.assets
     val icons = remember(assets) {
         assets.open("bridge/agent-icons.txt").bufferedReader().useLines { lines ->
@@ -612,7 +617,7 @@ fun PixelMascot(backend: String, size: Dp = 22.dp, modifier: Modifier = Modifier
         return
     }
     if (backend in setOf("claude", "pet")) {
-        Image(androidx.compose.ui.res.painterResource(R.drawable.claude), null, modifier.size(size))
+        Image(androidx.compose.ui.res.painterResource(R.drawable.ic_claude), null, modifier.size(size))
         return
     }
     val icon = icons[backend] ?: icons.getValue("claude")

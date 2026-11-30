@@ -148,6 +148,7 @@ fn rect_id(rect: Rect) -> egui::Id {
 #[derive(Clone, Copy, Debug)]
 pub enum Icon {
     Backend(&'static str),
+    ApiChip,
     Browser,
     Key,
     Back,
@@ -203,6 +204,16 @@ pub fn icon(p: &egui::Painter, r: Rect, which: Icon, color: Color32) {
     };
     match which {
         Icon::Backend(backend) => paint_engine_icon(p, r, backend),
+        Icon::ApiChip => {
+            p.rect_stroke(Rect::from_min_max(v(-7., -7.), v(7., 7.)), 2. * z, s, egui::StrokeKind::Middle);
+            p.rect_stroke(Rect::from_min_max(v(-3., -3.), v(3., 3.)), z, s, egui::StrokeKind::Middle);
+            for pin in [-3., 3.] {
+                line((pin, -10.), (pin, -7.));
+                line((pin, 7.), (pin, 10.));
+                line((-10., pin), (-7., pin));
+                line((7., pin), (10., pin));
+            }
+        }
         Icon::Browser => {
             p.circle_stroke(c, 8. * z, s);
             line((-8., 0.), (8., 0.));
@@ -573,7 +584,7 @@ pub fn phase_icon(phase: crate::model::ToolPhase) -> Icon {
 pub fn ambient_horizon(_painter: &egui::Painter, _rect: Rect, _color: Color32, _light: bool) {}
 
 fn paint_claude_mark(painter: &egui::Painter, rect: Rect) {
-    paint_brand_texture(painter, rect, "Claude", include_bytes!("../android/app/src/main/res/drawable-nodpi/claude.png"), Color32::WHITE);
+    paint_brand_texture(painter, rect, "Claude", include_bytes!("../assets/claude.png"), Color32::WHITE);
 }
 
 /// White mask rasterized from Android's ic_openai.xml, tinted for the current theme.
@@ -588,17 +599,30 @@ fn paint_antigravity_mark(painter: &egui::Painter, rect: Rect) {
 
 fn paint_brand_texture(painter: &egui::Painter, rect: Rect, name: &'static str, bytes: &[u8], tint: Color32) {
     let ctx = painter.ctx();
-    let id = egui::Id::new(("relay-agent-mark", name));
+    let scale = ctx.pixels_per_point();
+    let extent = (rect.width().min(rect.height()) * scale).round().max(1.);
+    let side = extent.min(512.) as u32;
+    let id = egui::Id::new(("relay-agent-mark", name, side));
     let texture = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
-        let image = image::load_from_memory(bytes).expect("bundled agent PNG").into_rgba8();
-        let pixels = egui::ColorImage::from_rgba_unmultiplied(
-            [image.width() as usize, image.height() as usize], image.as_raw(),
-        );
+        let mut source = image::load_from_memory(bytes).expect("bundled agent PNG").into_rgba8();
+        // Filter coverage and colour together so transparent edges keep their hue.
+        for pixel in source.pixels_mut() {
+            let alpha = u16::from(pixel[3]);
+            for channel in &mut pixel.0[..3] {
+                *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+            }
+        }
+        let image = image::imageops::resize(&source, side, side, image::imageops::FilterType::Triangle);
+        let pixels = egui::ColorImage::from_rgba_premultiplied([side as usize; 2], image.as_raw());
         let texture = ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR);
         ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
         texture
     });
-    let square = Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(rect.height())));
+    let top_left = rect.center().to_vec2() * scale - Vec2::splat(extent * 0.5);
+    let square = Rect::from_min_size(
+        Pos2::new(top_left.x.round() / scale, top_left.y.round() / scale),
+        Vec2::splat(extent / scale),
+    );
     painter.image(texture.id(), square, Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)), tint);
 }
 
@@ -606,6 +630,11 @@ fn paint_engine_icon(painter: &egui::Painter, rect: Rect, backend: &str) {
     match backend {
         "codex" => return paint_openai_mark(painter, rect),
         "agy" => return paint_antigravity_mark(painter, rect),
+        "api" => {
+            let light = !painter.ctx().style().visuals.dark_mode;
+            icon(painter, rect, Icon::ApiChip, backend_color("api", light));
+            return;
+        }
         "claude" | "pet" => return paint_claude_mark(painter, rect),
         _ => {}
     }
