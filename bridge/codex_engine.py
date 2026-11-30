@@ -604,7 +604,8 @@ class CodexRun:
         self.turn_done = threading.Event()
         self.resume_cancelled = threading.Event()
         self.turn_error = None
-        self.stream_started = set()
+        self.stream_indices = {}
+        self.stream_chunks = {}
         self.turn_text = []
         self.turn_blocks = []
         self.inbox = collections.deque()
@@ -918,11 +919,13 @@ class CodexRun:
             delta = str(params.get("delta") or "")
             if not delta:
                 return
-            idx = len(self.stream_started)
-            if item_id not in self.stream_started:
-                self.stream_started.add(item_id)
+            if item_id not in self.stream_indices:
+                idx = len(self.stream_indices)
+                self.stream_indices[item_id] = idx
+                self.stream_chunks[item_id] = []
                 self._emit({"type": "stream_event", "event": {"type": "content_block_start", "index": idx, "content_block": {"type": "text", "text": ""}}})
-            self._emit({"type": "stream_event", "event": {"type": "content_block_delta", "index": max(0, len(self.stream_started) - 1), "delta": {"type": "text_delta", "text": delta}}})
+            self.stream_chunks[item_id].append(delta)
+            self._emit({"type": "stream_event", "event": {"type": "content_block_delta", "index": self.stream_indices[item_id], "delta": {"type": "text_delta", "text": delta}}})
         elif method == "item/started":
             item = params.get("item") or {}
             kind = item.get("type")
@@ -952,7 +955,8 @@ class CodexRun:
             kind = item.get("type")
             ident = str(item.get("id") or uuid.uuid4().hex)
             if kind == "agentMessage":
-                txt = str(item.get("text") or "")
+                chunks = self.stream_chunks.pop(ident, [])
+                txt = str(item.get("text") or "".join(chunks))
                 if txt:
                     self.turn_text.append(txt)
                     block = {"type": "text", "text": txt}
@@ -1152,7 +1156,8 @@ class CodexRun:
 
             self.turn_done.clear()
             self.turn_error = None
-            self.stream_started.clear()
+            self.stream_indices.clear()
+            self.stream_chunks.clear()
             self.turn_text.clear()
             self.turn_blocks.clear()
             error = None
@@ -1190,6 +1195,11 @@ class CodexRun:
                         raise ValueError("Codex завершил работу во время ответа.")
                 if self.turn_error:
                     error = self.turn_error
+                for chunks in self.stream_chunks.values():
+                    streamed = "".join(chunks)
+                    if streamed:
+                        self.turn_text.append(streamed)
+                        self.turn_blocks.append(("assistant", [{"type": "text", "text": streamed}]))
                 if mirror:
                     for i, (role, blocks) in enumerate(self.turn_blocks):
                         self._append_shared(role, blocks, context_complete=not error and i == len(self.turn_blocks) - 1)

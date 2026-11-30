@@ -2024,7 +2024,9 @@ class Bridge:
                     if cc.get("name"):
                         data.setdefault("relay_agent_name", cc["name"])
                 if data.get("type") == "result" and isinstance(sid, str):
-                    self._sync_materialized_vault(sid, keep_file=bool(getattr(run, "busy", False)))
+                    with self.run_lock:
+                        if self.runs.get(sid) is run:
+                            self._sync_materialized_vault(sid, keep_file=bool(getattr(run, "busy", False)))
         self._raw_send(event)
 
     def _caller_unlocked(self, explicit_client=None):
@@ -2183,6 +2185,8 @@ class Bridge:
             tpath.write_text(payload.get("jsonl", ""), encoding="utf-8")
         elif kind == "codex":
             # Remove from codex tombstones when unlocked/unvaulted
+            if payload.get("messages"):
+                self.transcripts.import_native(sid, payload["cwd"], "codex", payload["messages"])
             tfile = Path.home() / ".config/relay-desktop/codex-deleted.json"
             if tfile.is_file():
                 try:
@@ -2264,6 +2268,42 @@ class Bridge:
                 self.meta.write_legacy_quarantine(sid_key, payload)
                 self.meta.update_lock_stub(sid_key, stub, redact_stored_title=True)
                 self._remove_plaintext_artifact(sid_key, payload.get("kind", "jsonl"), path_obj)
+
+    def _shared_history(self, sid, rows):
+        chain = primary_chain(rows)
+        messages = self.transcripts.history_from_rows(chain, ordered=True)
+        if not chain or not messages or messages[0]["role"] != "user":
+            return messages
+        first = chain[0]
+        thread = first.get("codexThreadId")
+        if not thread or not first.get("parentUuid") or self.is_locked_for_caller(thread):
+            return messages
+        anchor = messages[0].get("text", "")
+        if not anchor:
+            return messages
+        try:
+            with (self.meta.turns_dir / (sid + ".jsonl")).open(encoding="utf-8") as turns:
+                logged = [json.loads(line) for line in turns if line.strip()]
+            positions = [idx for idx, turn in enumerate(logged) if turn.get("text_head") == anchor.strip()[:120]]
+            if len(positions) != 1 or positions[0] == 0:
+                return messages
+            native = self.codex["native_history"](thread)
+        except (ValueError, OSError):
+            return messages
+        starts = [idx for idx, row in enumerate(native) if row["role"] == "user"]
+        anchors = [pos for pos, idx in enumerate(starts) if native[idx].get("text") == anchor]
+        if len(anchors) != 1:
+            return messages
+        end = anchors[0]
+        begin = end
+        for turn in reversed(logged[:positions[0]]):
+            if not begin or turn.get("backend") != "codex":
+                break
+            head = native[starts[begin - 1]].get("text", "").strip()[:120]
+            if not head or head != turn.get("text_head"):
+                break
+            begin -= 1
+        return native[starts[begin]:starts[end]] + messages
 
     def _unlocked_titles_for(self, keys_map):
         out = {}
@@ -3122,9 +3162,13 @@ class Bridge:
                     self.send({"type": "session_locked", "sid": sid, "message": "Сессия защищена паролем. Введи пароль, чтобы открыть историю."})
                     return
                 messages = None
-                if self.transcripts.find(sid) is not None:
-                    messages = self.transcripts.history(sid)
-                elif self.meta.is_locked(sid) and self.meta.has_vault(sid):
+                path = self.transcripts.find(sid)
+                if path is not None:
+                    try:
+                        messages = self._shared_history(sid, records(path))
+                    except FileNotFoundError:
+                        pass
+                if messages is None and self.meta.is_locked(sid) and self.meta.has_vault(sid):
                     keys = self._find_unlocked_keys(sid)
                     if keys is not None:
                         payload = self.meta.open_vault(sid, keys[0], keys[1])
@@ -3174,7 +3218,7 @@ class Bridge:
                                             parsed_rows.append(r)
                                     except ValueError:
                                         pass
-                                messages = self.transcripts.history_from_rows(parsed_rows)
+                                messages = self._shared_history(sid, parsed_rows)
                 if messages is None:
                     if self._scan_codex_native() and self.codex["has_native_session"](sid):
                         messages = self.codex["native_history"](sid)
@@ -3281,12 +3325,12 @@ class Bridge:
                         run.close()
                         self.runs.pop(sid, None)
                         run = None
+                    if self.meta.is_locked(sid) and self.meta.has_vault(sid) and self.transcripts.find(sid) is None:
+                        keys = self._find_unlocked_keys(sid)
+                        if keys is not None:
+                            self._active_vault_keys[sid.lower()] = keys
+                            self._restore_session_from_vault(sid, keys, keep_vault=True)
                     if run is None:
-                        if self.meta.is_locked(sid) and self.meta.has_vault(sid) and self.transcripts.find(sid) is None:
-                            keys = self._find_unlocked_keys(sid)
-                            if keys is not None:
-                                self._active_vault_keys[sid.lower()] = keys
-                                self._restore_session_from_vault(sid, keys, keep_vault=True)
                         if len(self.runs) >= 24:
                             idle = next((key for key, value in self.runs.items() if not value.busy), None)
                             if idle:
@@ -3333,22 +3377,22 @@ class Bridge:
                     run.actor = self.actor
                     claimed = not steer and not run.busy
                     run.last_activity = time.monotonic()
-                self.meta.record_turn(
-                    sid,
-                    actor=self.actor,
-                    backend=backend,
-                    model=model,
-                    mode=mode,
-                    effort=effort,
-                    steer=steer,
-                    agent_name=cluster_context.get("name", ""),
-                    text_head=visible_text(text) if isinstance(text, str) else "",
-                )
-                if decoded or uploaded:
-                    saved = store_files(sid, decoded) if decoded else []
-                    saved.extend(uploaded)
-                    text += "\n\n<relay-files>\n" + json.dumps(saved, ensure_ascii=False) + "\n</relay-files>"
-                run.prompt(text, images, steer=steer)
+                    self.meta.record_turn(
+                        sid,
+                        actor=self.actor,
+                        backend=backend,
+                        model=model,
+                        mode=mode,
+                        effort=effort,
+                        steer=steer,
+                        agent_name=cluster_context.get("name", ""),
+                        text_head=visible_text(text) if isinstance(text, str) else "",
+                    )
+                    if decoded or uploaded:
+                        saved = store_files(sid, decoded) if decoded else []
+                        saved.extend(uploaded)
+                        text += "\n\n<relay-files>\n" + json.dumps(saved, ensure_ascii=False) + "\n</relay-files>"
+                    run.prompt(text, images, steer=steer)
                 if pending_effort and original_effort != pending_effort[0]:
                     if self.slash_efforts.get((sid, backend)) == pending_effort:
                         self.slash_efforts.pop((sid, backend), None)

@@ -312,6 +312,43 @@ class CodexEngineTests(unittest.TestCase):
         self.assertEqual(found["backend"], "codex")
         self.assertEqual(found["native_id"], "11111111-2222-4333-8444-555555555555")
 
+    def test_reused_process_preserves_every_turn_in_locked_chat(self):
+        self.codex_bin.write_text(FAKE_CODEX.replace('"text": ans}}}', '"text": ""}}}'))
+        sid = str(uuid.uuid4())
+        request = {"op": "prompt", "sid": sid, "backend": "codex", "cwd": str(self.project)}
+        for text in ("first", "second", "third"):
+            self.host.dispatch(dict(request, text=text))
+            result, _ = self.wait_for(lambda e: e.get("type") == "claude" and e["data"].get("type") == "result")
+            self.assertFalse(result["data"]["is_error"])
+            if text == "first":
+                self.host.dispatch({"op": "session_lock", "sid": sid, "password": "test-password"})
+        self.host.dispatch({"op": "history", "sid": sid})
+        event, _ = self.wait_for(lambda e: e.get("type") == "history")
+        self.assertEqual([m["text"] for m in event["messages"] if m["role"] == "user"], ["first", "second", "third"])
+        replies = [m["text"] for m in event["messages"] if m["role"] == "assistant"]
+        self.assertEqual(len(replies), 3)
+        for reply, prompt in zip(replies, ("first", "second", "third")):
+            self.assertTrue(reply.startswith("Codex reply to: ") and reply.endswith(prompt))
+
+    def test_history_recovers_only_recorded_turns_before_a_truncated_transcript(self):
+        sid = str(uuid.uuid4())
+        thread = str(uuid.uuid4())
+        for text in ("first", "second"):
+            self.host.meta.record_turn(sid, backend="codex", text_head=text)
+        native = [
+            {"role": "user", "text": "earlier unrelated task"},
+            {"role": "assistant", "text": "unrelated reply"},
+            {"role": "user", "text": "first"}, {"role": "assistant", "text": "first reply"},
+            {"role": "user", "text": "second"}, {"role": "assistant", "text": "second reply"},
+        ]
+        self.host.codex["native_history"] = lambda ident: native if ident == thread else []
+        rows = [{"type": "user", "uuid": "next", "parentUuid": "missing", "codexThreadId": thread,
+                 "message": {"role": "user", "content": "second"}},
+                {"type": "assistant", "uuid": "last", "parentUuid": "next", "codexThreadId": thread,
+                 "message": {"role": "assistant", "content": "second reply"}}]
+        self.assertEqual([row["text"] for row in self.host._shared_history(sid, rows)],
+                         ["first", "first reply", "second", "second reply"])
+
     def test_codex_manual_approval_and_user_question(self):
         sid = str(uuid.uuid4())
         self.host.dispatch({
