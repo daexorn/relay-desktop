@@ -34,7 +34,7 @@ internal object Updates {
     }
 
     @Suppress("DEPRECATION")
-    @Synchronized fun check(context: Context): File? {
+    @Synchronized fun check(context: Context, force: Boolean = false): File? {
         val pm = context.packageManager
         val installed = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -47,8 +47,8 @@ internal object Updates {
         if (target.exists() && valid(target)) return target
         val prefs = context.getSharedPreferences("relay-updates", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong("checked", 0L) in 0 until 3600000L) return null
-        if (now - prefs.getLong("attempt", 0L) in 0 until 120000L) return null
+        if (!force && now - prefs.getLong("checked", 0L) in 0 until 3600000L) return null
+        if (!force && now - prefs.getLong("attempt", 0L) in 0 until 120000L) return null
         prefs.edit().putLong("attempt", now).apply()
         val manifest = connection(downloadRoot + "checksums.json")
         val assets = try {
@@ -71,6 +71,7 @@ internal object Updates {
                     while (true) {
                         val n = input.read(buffer)
                         if (n < 0) break
+                        if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
                         total += n
                         require(total <= size)
                         hash.update(buffer, 0, n)
@@ -87,6 +88,11 @@ internal object Updates {
     }
 
     fun install(context: Context, apk: File) {
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                android.net.Uri.parse("package:" + context.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
         val uri = FileProvider.getUriForFile(context, context.packageName + ".files", apk)
         context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))

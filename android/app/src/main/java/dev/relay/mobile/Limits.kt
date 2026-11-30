@@ -66,23 +66,31 @@ internal fun LimitsSheet(vm: RelayViewModel, close: () -> Unit) {
         vm.requestUsage(refresh = true)
         while (true) { now = System.currentTimeMillis() / 1000; delay(30000) }
     }
-    Sheet(close) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.weight(1f)) {
-                Label("Лимиты агентов", 21.sp, p.text, FontWeight.SemiBold)
-                Label(if (vm.link == Link.Online) "Использовано за период" else "Нет связи · последние данные", 13.sp, p.muted)
+    Sheet(
+        onDismiss = close,
+        header = {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Label("Лимиты агентов", 21.sp, p.text, FontWeight.SemiBold)
+                    Label(
+                        if (vm.link == Link.Online) "Использовано за период" else "Нет связи · последние данные",
+                        13.sp,
+                        p.muted,
+                    )
+                }
+                if (vm.link == Link.Online) GhostButton("Обновить", p.accent) { vm.requestUsage(refresh = true) }
+                IconButton(Icons.Default.Close, "Закрыть лимиты", p.muted, close)
             }
-            if (vm.link == Link.Online) GhostButton("Обновить", p.accent) { vm.requestUsage(refresh = true) }
-            IconButton(Icons.Default.Close, "Закрыть лимиты", p.muted, close)
-        }
+        },
+    ) {
         if (vm.quotaAgents().isEmpty()) Label("На сервере нет агентов с доступными квотами.", 14.sp, p.muted)
         for (agent in vm.quotaAgents()) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = p.line)
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PixelMascot(agent, 18.dp)
-                Label(quotaName(agent), 15.sp, p.text, FontWeight.SemiBold)
+                PixelMascot(agent, 21.dp)
+                Label(quotaName(agent), 17.sp, p.text, FontWeight.SemiBold)
             }
             val quota = vm.usage[agent]
             val windows = quota?.windows.orEmpty().filter { it.resetsAt == null || it.resetsAt > now }
@@ -103,7 +111,7 @@ internal fun LimitsSheet(vm: RelayViewModel, close: () -> Unit) {
                 }
                 window.percent?.let { percent ->
                     val tint = when { percent >= 95 -> p.red; percent >= 80 -> p.amber; else -> p.accent }
-                    Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(p.line)) {
+                    Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(2.dp)).background(p.line)) {
                         Box(Modifier.fillMaxWidth((percent / 100).toFloat()).fillMaxHeight().background(tint))
                     }
                 }

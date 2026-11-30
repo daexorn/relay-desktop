@@ -53,7 +53,7 @@ data class ThemeInfo(val id: String, val name: String, val light: Boolean, val c
 
 val THEMES = listOf(
     // 30 Dark Themes
-    ThemeInfo("graphite", "Графит", false, longArrayOf(0x10141a, 0x151b23, 0x0c1016, 0x1b242e, 0x2a3643, 0xe6edf3, 0x8d9cab, 0x83c4b3)),
+    ThemeInfo("graphite", "Графит", false, longArrayOf(0x141616, 0x171919, 0x111313, 0x202323, 0x393d3c, 0xf1f2ec, 0xb0b5b2, 0xadd4be)),
     ThemeInfo("midnight", "Полночь", false, longArrayOf(0x0f1520, 0x141d2b, 0x0b111b, 0x1b2739, 0x2b3b52, 0xe5edf9, 0x95a5bd, 0x89aef1)),
     ThemeInfo("obsidian", "Обсидиан", false, longArrayOf(0x0d0f12, 0x12151a, 0x090b0e, 0x191d24, 0x2a303b, 0xedeff2, 0x9098a6, 0xe5b567)),
     ThemeInfo("tokyo", "Токио", false, longArrayOf(0x1a1b26, 0x16161e, 0x111219, 0x24283b, 0x343b58, 0xc0caf5, 0x7982a9, 0x7aa2f7)),

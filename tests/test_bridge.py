@@ -981,6 +981,11 @@ class HostTests(unittest.TestCase):
         end=time.monotonic()+8
         while self.sid in newer.bridge.running() and time.monotonic()<end:time.sleep(.05)
         self.assertNotIn(self.sid,newer.bridge.running())
-        self.assertTrue(self.host.idle())  # The old host now exits on its next check.
+        self.assertFalse(self.host.idle())  # The old app still holds its socket through stream.
+        stream.close()
+        end = time.monotonic() + 5
+        while not self.host.idle() and time.monotonic() < end:
+            time.sleep(.02)
+        self.assertTrue(self.host.idle())
         app.close()
 

@@ -42,6 +42,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.mandatorySystemGestures
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -76,10 +83,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -133,6 +145,41 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 val LocalPalette = staticCompositionLocalOf { palette("graphite") }
+val LocalAppSafePadding = compositionLocalOf { PaddingValues(0.dp) }
+
+internal class SheetEntry(
+    val id: Int,
+    header: (@Composable () -> Unit)?,
+    content: @Composable () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var header by mutableStateOf(header)
+    var content by mutableStateOf(content)
+    var onDismiss by mutableStateOf(onDismiss)
+}
+
+internal class SheetHostState {
+    private var nextId = 1
+    val entries = mutableStateListOf<SheetEntry>()
+    fun create(header: (@Composable () -> Unit)?, content: @Composable () -> Unit, onDismiss: () -> Unit) =
+        SheetEntry(nextId++, header, content, onDismiss)
+}
+
+internal val LocalSheetHost = staticCompositionLocalOf<SheetHostState?> { null }
+
+@Composable
+internal fun safeAppInsets(): WindowInsets =
+    WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures)
+
+@Composable
+internal fun ConfigureFullscreenDialogWindow() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    SideEffect {
+        val window = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window ?: return@SideEffect
+        window.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+    }
+}
 
 @Composable
 fun RelayApp(vm: RelayViewModel) {
@@ -148,41 +195,59 @@ fun RelayApp(vm: RelayViewModel) {
         accent = animateColorAsState(target.accent, tween(280), label = "accent").value,
     )
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, vm) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                vm.checkUpdate()
+                kotlinx.coroutines.delay(60 * 60 * 1000L)
+            }
+        }
+    }
     androidx.compose.runtime.DisposableEffect(lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) { vm.reconnectNow(); vm.checkUpdate() }
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) { vm.reconnectNow() }
         }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    CompositionLocalProvider(LocalPalette provides p) {
-        Box(Modifier.fillMaxSize().background(p.base).statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Column(Modifier.fillMaxSize()) {
-                AnimatedContent(
-                    targetState = vm.screen,
-                    modifier = Modifier.weight(1f),
-                    transitionSpec = {
-                        val forward = targetState.ordinal > initialState.ordinal
-                        (slideInHorizontally(tween(320)) { if (forward) it / 3 else -it / 8 } +
-                            androidx.compose.animation.scaleIn(tween(320), initialScale = if (forward) 0.94f else 1.03f) +
-                            fadeIn(tween(210))) togetherWith
-                            (slideOutHorizontally(tween(240)) { if (forward) -it / 8 else it / 3 } + fadeOut(tween(160)))
-                    },
-                    label = "screen",
-                ) { screen ->
-                    when (screen) {
-                        Screen.Servers -> ServersScreen(vm)
-                        Screen.Sessions -> SessionsScreen(vm)
-                        Screen.Chat -> ChatScreen(vm)
-                        Screen.Settings -> SettingsScreen(vm)
+    val safeInsets = safeAppInsets()
+    val appSafePadding = safeInsets.asPaddingValues()
+    val sheetHost = remember { SheetHostState() }
+    CompositionLocalProvider(
+        LocalPalette provides p,
+        LocalAppSafePadding provides appSafePadding,
+        LocalSheetHost provides sheetHost,
+    ) {
+        Box(Modifier.fillMaxSize().background(p.base)) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(safeInsets)) {
+                Column(Modifier.fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = vm.screen,
+                        modifier = Modifier.weight(1f),
+                        transitionSpec = {
+                            val forward = targetState.ordinal > initialState.ordinal
+                            (slideInHorizontally(tween(320)) { if (forward) it / 3 else -it / 8 } +
+                                androidx.compose.animation.scaleIn(tween(320), initialScale = if (forward) 0.94f else 1.03f) +
+                                fadeIn(tween(210))) togetherWith
+                                (slideOutHorizontally(tween(240)) { if (forward) -it / 8 else it / 3 } + fadeOut(tween(160)))
+                        },
+                        label = "screen",
+                    ) { screen ->
+                        when (screen) {
+                            Screen.Servers -> ServersScreen(vm)
+                            Screen.Sessions -> SessionsScreen(vm)
+                            Screen.Chat -> ChatScreen(vm)
+                            Screen.Settings -> SettingsScreen(vm)
+                        }
+                    }
+                    if (vm.updateApk != null) {
+                        GhostButton("Установить обновление Relay", p.accent) { vm.installUpdate() }
                     }
                 }
-                if (vm.updateApk != null) {
-                    GhostButton("Установить обновление Relay", p.accent) { vm.installUpdate() }
-                }
+                vm.trust?.let { TrustDialog(it, vm) }
+                vm.authFlow?.let { AuthSheet(vm, it) }
             }
-            vm.trust?.let { TrustDialog(it, vm) }
-            vm.authFlow?.let { AuthSheet(vm, it) }
+            SheetHostOverlay(sheetHost, safeInsets)
         }
     }
 }
@@ -536,13 +601,19 @@ fun PixelMascot(backend: String, size: Dp = 22.dp, modifier: Modifier = Modifier
             }
         }
     }
-    if (backend in setOf("claude", "pet", "codex")) {
+    if (backend == "codex") {
         val light = LocalPalette.current.light
+        Icon(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.ic_openai),
+            contentDescription = null,
+            tint = if (light) Color(0xFF141414) else Color(0xFFECECEC),
+            modifier = modifier.size(size),
+        )
+        return
+    }
+    if (backend in setOf("claude", "pet")) {
         Canvas(modifier.size(size)) {
-            when (backend) {
-                "codex" -> drawOpenAiMark(if (light) Color(0xFF141414) else Color(0xFFECECEC))
-                else -> drawClaudeMark()
-            }
+            drawClaudeMark()
         }
         return
     }
@@ -644,23 +715,16 @@ fun NeuralWaveform(color: Color, active: Boolean = true, width: Dp = 22.dp, heig
 @Composable
 fun BackendBadge(backend: String, compact: Boolean = false, showDot: Boolean = false, onClick: (() -> Unit)? = null) {
     val p = LocalPalette.current
-    val tone = backendColor(p, backend)
     val label = backendShortLabel(backend)
-    val shape = RoundedCornerShape(if (compact) 6.dp else 8.dp)
     Row(
-        Modifier
-            .clip(shape)
-            .background(tone.copy(alpha = if (p.light) 0.12f else 0.16f))
-            .specularBorder(shape, tone.copy(alpha = 0.48f), tone.copy(alpha = 0.24f))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = if (compact) 6.dp else 8.dp, vertical = if (compact) 2.dp else 4.dp),
+        Modifier.then(if (onClick == null) Modifier else Modifier
+            .clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick).heightIn(min = 44.dp))
+            .padding(horizontal = if (compact) 3.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (showDot) {
-            PixelMascot(backend, size = if (compact) 16.dp else 19.dp)
-        }
-        Label(label, if (compact) 10.5.sp else 11.5.sp, tone, FontWeight.SemiBold, maxLines = 1)
+        if (showDot) PixelMascot(backend, size = if (compact) 16.dp else 20.dp)
+        Label(label, if (compact) 12.sp else 14.sp, p.text, FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -715,13 +779,14 @@ fun GlyphButton(glyph: Glyph, hint: String, tint: Color = LocalPalette.current.m
 @Composable
 fun PrimaryButton(text: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val p = LocalPalette.current
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(8.dp)
     Box(
         modifier
             .pressBounce(0.95f)
             .clip(shape)
             .background(if (enabled) p.accent else p.line)
             .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 46.dp)
             .padding(horizontal = 18.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -835,34 +900,25 @@ fun TopBar(
     actions: @Composable () -> Unit = {},
 ) {
     val p = LocalPalette.current
-    val compact = !inlineActions && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 430
-    val buttons: @Composable () -> Unit = {
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)) { actions() }
-    }
-    Column(Modifier.fillMaxWidth().background(p.mix(p.rail, p.side, 0.55f).copy(alpha = 0.92f))) {
+    Column(Modifier.fillMaxWidth().background(p.base)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (onBack != null) {
-                IconButton(Icons.AutoMirrored.Filled.ArrowBack, "Назад", p.text, onBack)
-            } else {
-                Spacer(Modifier.width(6.dp))
-            }
-            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                Label(title, 16.5.sp, p.text, FontWeight.SemiBold, maxLines = 1)
-                if (subtitle != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        if (link != null) StatusDot(link)
-                        Label(subtitle, 12.sp, p.muted, maxLines = 1)
-                    }
+            if (onBack != null) IconButton(Icons.AutoMirrored.Filled.ArrowBack, "Назад", p.muted, onBack)
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text(title, fontSize = if (inlineActions) 20.sp else 26.sp,
+                    letterSpacing = (-0.6).sp, fontWeight = FontWeight.SemiBold,
+                    color = p.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (link != null) StatusDot(link)
+                    Label(subtitle, 12.sp, p.muted, maxLines = 1)
                 }
             }
-            if (!compact) buttons()
+            Row(verticalAlignment = Alignment.CenterVertically) { actions() }
         }
-        if (compact) Box(Modifier.align(Alignment.End).padding(horizontal = 8.dp)) { buttons() }
-        HorizontalDivider(thickness = 1.dp, color = p.borderSubtle)
+        HorizontalDivider(color = p.line)
     }
 }
 
@@ -872,36 +928,117 @@ fun Dots(color: Color) {
     NeuralWaveform(color = color, active = true, width = 18.dp, height = 12.dp)
 }
 
-/** Bottom-anchored modal sheet built on standard `Dialog` so Robolectric tests stay fast and reliable. */
+/**
+ * Bottom-anchored modal sheet rendered inside the Activity window when hosted by [RelayApp]
+ * so system navigation bar, gesture bar, and IME insets are always exact on every Android OEM.
+ * Falls back to a full-width [Dialog] when composed standalone (e.g. in isolated unit tests).
+ */
 @Composable
-fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    val p = LocalPalette.current
-    val sheetShape = RoundedCornerShape(24.dp)
+fun Sheet(
+    onDismiss: () -> Unit,
+    header: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
+    val host = LocalSheetHost.current
+    if (host != null) {
+        val entry = remember { host.create(header, content, onDismiss) }
+        SideEffect {
+            entry.header = header
+            entry.content = content
+            entry.onDismiss = onDismiss
+        }
+        DisposableEffect(host, entry) {
+            host.entries.add(entry)
+            onDispose { host.entries.remove(entry) }
+        }
+        return
+    }
+    val appSafe = LocalAppSafePadding.current
     val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
     var closing by remember { mutableStateOf(false) }
     val dismiss = {
         closing = true
         visibility.targetState = false
     }
-    androidx.compose.runtime.LaunchedEffect(closing, visibility.isIdle, visibility.currentState) {
+    LaunchedEffect(closing, visibility.isIdle, visibility.currentState) {
         if (closing && visibility.isIdle && !visibility.currentState) onDismiss()
     }
     Dialog(
         onDismissRequest = dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
+        ConfigureFullscreenDialogWindow()
+        val dialogSafe = safeAppInsets().asPaddingValues()
+        val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+        val pad = PaddingValues(
+            start = maxOf(appSafe.calculateLeftPadding(dir), dialogSafe.calculateLeftPadding(dir)),
+            top = maxOf(appSafe.calculateTopPadding(), dialogSafe.calculateTopPadding()),
+            end = maxOf(appSafe.calculateRightPadding(dir), dialogSafe.calculateRightPadding(dir)),
+            bottom = maxOf(appSafe.calculateBottomPadding(), dialogSafe.calculateBottomPadding()),
+        )
+        SheetModalFrame(
+            visibility = visibility,
+            dismiss = dismiss,
+            scrim = false,
+            modifier = Modifier.fillMaxSize().padding(pad),
+            header = header,
+            content = content,
+        )
+    }
+}
+
+@Composable
+internal fun SheetHostOverlay(host: SheetHostState, safeInsets: WindowInsets) {
+    for (entry in host.entries) {
+        key(entry.id) {
+            val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
+            var closing by remember { mutableStateOf(false) }
+            val dismiss = {
+                if (!closing) {
+                    closing = true
+                    visibility.targetState = false
+                }
+            }
+            BackHandler { dismiss() }
+            LaunchedEffect(closing, visibility.isIdle, visibility.currentState) {
+                if (closing && visibility.isIdle && !visibility.currentState) entry.onDismiss()
+            }
+            SheetModalFrame(
+                visibility = visibility,
+                dismiss = dismiss,
+                scrim = true,
+                modifier = Modifier.fillMaxSize().windowInsetsPadding(safeInsets),
+                header = entry.header,
+                content = entry.content,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SheetModalFrame(
+    visibility: MutableTransitionState<Boolean>,
+    dismiss: () -> Unit,
+    scrim: Boolean,
+    modifier: Modifier,
+    header: (@Composable () -> Unit)?,
+    content: @Composable () -> Unit,
+) {
+    val p = LocalPalette.current
+    val sheetShape = RoundedCornerShape(24.dp)
+    Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
+                .then(if (scrim) Modifier.background(Color.Black.copy(alpha = 0.56f)) else Modifier)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = dismiss,
-                )
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 10.dp, vertical = 12.dp),
+                ),
+        )
+        Box(
+            modifier.padding(horizontal = 10.dp, vertical = 12.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             AnimatedVisibility(
@@ -918,24 +1055,33 @@ fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
                         .clip(sheetShape)
                         .background(p.elevated)
                         .border(1.dp, p.line, sheetShape)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        )
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                        .pointerInput(Unit) { detectTapGestures { } }
+                        .padding(top = 14.dp),
                 ) {
                     Box(
                         Modifier
                             .align(Alignment.CenterHorizontally)
-                            .padding(bottom = 14.dp)
+                            .padding(bottom = 12.dp)
                             .width(36.dp)
                             .height(4.dp)
                             .clip(CircleShape)
                             .background(p.muted.copy(alpha = 0.35f)),
                     )
-                    content()
+                    if (header != null) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 6.dp)) {
+                            header()
+                        }
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 20.dp),
+                    ) {
+                        content()
+                    }
                 }
             }
         }
@@ -954,42 +1100,25 @@ fun ServersScreen(vm: RelayViewModel) {
     var agentsSheet by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
-        AtmosphericHorizon(p.accent)
+
         Column(Modifier.fillMaxSize()) {
-            TopBar("Relay") {
+            TopBar("Серверы", "Relay · SSH") {
                 IconButton(Icons.Default.Settings, "Настройки") { vm.screen = Screen.Settings }
             }
-            if (vm.notice.isNotEmpty()) Notice(vm.notice) { vm.notice = "" }
-            if (vm.crash.isNotEmpty()) CrashCard(vm.crash) { vm.crash = "" }
-
             LazyColumn(
                 Modifier.weight(1f),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (vm.notice.isNotEmpty()) item(key = "server-notice") { Notice(vm.notice) { vm.notice = "" } }
+                if (vm.crash.isNotEmpty()) item(key = "server-crash") { CrashCard(vm.crash) { vm.crash = "" } }
                 if (vm.servers.isEmpty()) {
                     item {
-                        val heroShape = RoundedCornerShape(24.dp)
                         Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(top = 14.dp)
-                                .clip(heroShape)
-                                .background(p.surface)
-                                .specularBorder(heroShape, p.accent.copy(alpha = 0.42f), p.borderSubtle)
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 22.dp),
+                            horizontalAlignment = Alignment.Start,
                         ) {
-                            Box(
-                                Modifier
-                                    .size(66.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(p.subtleAccent)
-                                    .specularBorder(RoundedCornerShape(20.dp), p.accent.copy(alpha = 0.5f), p.accent.copy(alpha = 0.2f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                OrbitalEmblem(p.accent, active = true, size = 40.dp)
-                            }
+                            VectorGlyph(Glyph.Terminal, p.accent, size = 34.dp)
                             Spacer(Modifier.height(18.dp))
                             Label("Подключение к серверу", 20.sp, p.text, FontWeight.SemiBold)
                             Spacer(Modifier.height(8.dp))
@@ -1001,8 +1130,8 @@ fun ServersScreen(vm: RelayViewModel) {
                 } else {
                     items(vm.servers, key = { it.id }) { s ->
                         val online = vm.current?.id == s.id && vm.link == Link.Online
-                        val tone = backendColor(p, s.effectiveBackend())
-                        val cardShape = RoundedCornerShape(18.dp)
+                        val tone = p.muted
+                        val cardShape = RoundedCornerShape(10.dp)
                         Column(
                             Modifier
                                 .fillMaxWidth()
@@ -1384,18 +1513,9 @@ fun SessionsScreen(vm: RelayViewModel) {
                     }
                 }
             }
-            ServerOverview(vm, activeSessions.size, { showLimits = true }, { radarSheet = true })
-            if (vm.notice.isNotEmpty()) Notice(vm.notice) { vm.notice = "" }
             AnimatedVisibility(searching) {
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Field(query, { query = it }, "Поиск по названию и папке")
-                }
-            }
-            if (vm.link == Link.Off && server != null) {
-                Box(Modifier.padding(14.dp)) {
-                    PrimaryButton("Подключиться снова", modifier = Modifier.fillMaxWidth()) {
-                        vm.savedPassword(server)?.let { vm.connect(server, it) } ?: run { vm.passwordRequest = server; vm.screen = Screen.Servers }
-                    }
                 }
             }
             val q = query.lowercase()
@@ -1409,6 +1529,15 @@ fun SessionsScreen(vm: RelayViewModel) {
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
+                item(key = "overview") { ServerOverview(vm, activeSessions.size, { showLimits = true }, { radarSheet = true }) }
+                if (vm.notice.isNotEmpty()) item(key = "session-notice") { Notice(vm.notice) { vm.notice = "" } }
+                if (vm.link == Link.Off && server != null) item(key = "reconnect") {
+                    Box(Modifier.padding(14.dp)) {
+                        PrimaryButton("Подключиться снова", modifier = Modifier.fillMaxWidth()) {
+                            vm.savedPassword(server)?.let { vm.connect(server, it) } ?: run { vm.passwordRequest = server; vm.screen = Screen.Servers }
+                        }
+                    }
+                }
                 if (pinned.isNotEmpty()) {
                     item(key = "h-pinned") { Heading(Glyph.Pin, "Закреплённые", pinned.size) }
                     items(pinned, key = { "p" + it.id }) { s ->
@@ -1650,7 +1779,7 @@ fun Heading(glyph: Glyph?, text: String, count: Int) {
             VectorGlyph(glyph, p.accent, size = 13.dp)
             Spacer(Modifier.width(6.dp))
         }
-        Label(text.uppercase(), 11.sp, p.muted, FontWeight.SemiBold)
+        Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = p.text)
         if (count > 0) {
             Spacer(Modifier.width(6.dp))
             Label(count.toString(), 11.sp, p.muted.copy(alpha = 0.8f))
@@ -1715,25 +1844,26 @@ fun SessionRow(
     var confirm by remember { mutableStateOf(false) }
     val busy = vm.chats[s.id]?.let { it.version >= 0 && it.transcript.busy } == true || s.id in vm.running || s.running
     val selected = vm.selected == s.id
-    val shape = RoundedCornerShape(15.dp)
+    val shape = RoundedCornerShape(6.dp)
     val lockedGate = s.isLockedGate()
     val effectiveBackend = s.backend.takeIf { it in BACKENDS } ?: vm.chats[s.id]?.activeBackend() ?: vm.current?.effectiveBackend() ?: "claude"
     val engineTone = backendColor(p, effectiveBackend)
 
     Box(modifier) {
+        HorizontalDivider(Modifier.align(Alignment.BottomCenter), color = p.borderSubtle)
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(if (selected) p.elevated else p.surface)
+                .background(if (selected) p.surface else Color.Transparent)
                 .then(if (selected) Modifier.border(1.dp, p.line, shape) else Modifier)
                 .combinedClickable(onClick = { vm.open(s) }, onLongClick = { menu = true })
-                .padding(start = 11.dp, top = 5.dp, bottom = 5.dp, end = 2.dp),
+                .padding(start = 8.dp, top = 7.dp, bottom = 7.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(p.side)
+            Box(Modifier.size(32.dp)
                 .semantics { contentDescription = backendShortLabel(effectiveBackend) }, contentAlignment = Alignment.Center) {
-                PixelMascot(effectiveBackend, 19.dp)
+                PixelMascot(effectiveBackend, 22.dp)
             }
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
@@ -1849,6 +1979,7 @@ fun ChatScreen(vm: RelayViewModel) {
     val chat = vm.chat() ?: run { vm.screen = Screen.Sessions; return }
     BackHandler { vm.screen = Screen.Sessions }
 
+    var chatMenu by remember(chat.sid) { mutableStateOf(false) }
     var lockDialog by remember { mutableStateOf(false) }
     var showLimits by rememberSaveable(vm.current?.id) { mutableStateOf(false) }
     if (showLimits) LimitsSheet(vm) { showLimits = false }
@@ -1897,140 +2028,149 @@ fun ChatScreen(vm: RelayViewModel) {
         lastItems = items.size
     }
 
-    Box(Modifier.fillMaxSize().background(p.base)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(p.base)) {
         Column(Modifier.fillMaxSize()) {
-            val folder = vm.sessions.firstOrNull { it.id == chat.sid }?.folder?.let { f -> vm.folders.firstOrNull { it.id == f }?.name }
-            TopBar(
-                title = chat.title.ifBlank { lockedSessionTitle(0.0) },
-                subtitle = listOfNotNull(folder, folderName(chat.cwd)).joinToString(" · "),
-                link = vm.link,
-                inlineActions = true,
-                onBack = { vm.screen = Screen.Sessions },
-            ) {
-                Box(Modifier.size(48.dp).clip(CircleShape).clickable { lockDialog = true }
-                    .semantics { contentDescription = "Защита паролем"; stateDescription = if (lockedGate) "Заблокирована" else if (chat.locked) "Разблокирована" else "Без пароля" },
-                    contentAlignment = Alignment.Center) {
-                    VectorGlyph(if (chat.locked && !lockedGate) Glyph.Unlock else Glyph.Lock,
-                        if (lockedGate) p.amber else p.muted, 16.dp)
+            Column(Modifier.fillMaxWidth().weight(1f)) {
+                val folder = vm.sessions.firstOrNull { it.id == chat.sid }?.folder?.let { f -> vm.folders.firstOrNull { it.id == f }?.name }
+                TopBar(
+                    title = chat.title.ifBlank { lockedSessionTitle(0.0) },
+                    subtitle = listOfNotNull(folder, folderName(chat.cwd)).joinToString(" · "),
+                    link = vm.link,
+                    inlineActions = true,
+                    onBack = { vm.screen = Screen.Sessions },
+                ) {
+                    Box(Modifier.size(48.dp).clip(CircleShape).clickable { lockDialog = true }
+                        .semantics { contentDescription = "Защита паролем"; stateDescription = if (lockedGate) "Заблокирована" else if (chat.locked) "Разблокирована" else "Без пароля" },
+                        contentAlignment = Alignment.Center) {
+                        VectorGlyph(if (chat.locked && !lockedGate) Glyph.Unlock else Glyph.Lock,
+                            if (lockedGate) p.amber else p.muted, 16.dp)
+                    }
+                    GhostButton("Лимиты", p.text) { showLimits = true }
+                    Box {
+                        IconButton(Icons.Default.MoreVert, "Действия чата") { chatMenu = true }
+                        DropdownMenu(expanded = chatMenu, onDismissRequest = { chatMenu = false },
+                            modifier = Modifier.background(p.elevated)) {
+                            DropdownMenuItem(
+                                text = { Label("Агенты · " + backendShortLabel(activeBackend)) },
+                                leadingIcon = { PixelMascot(activeBackend, 20.dp) },
+                                onClick = { chatMenu = false; agentsSheet = true })
+                            if (!lockedGate) DropdownMenuItem(text = { Label("Тесты на ПК") },
+                                leadingIcon = { VectorGlyph(Glyph.Terminal) },
+                                onClick = { chatMenu = false; phoneSheet = true })
+                            DropdownMenuItem(text = { Label("Радар агентов") },
+                                leadingIcon = { VectorGlyph(Glyph.Radar) },
+                                onClick = { chatMenu = false; radarSheet = true })
+                        }
+                    }
                 }
-            }
-            Row(Modifier.fillMaxWidth().background(p.side).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    BackendBadge(activeBackend, showDot = true) { agentsSheet = true }
+                if (vm.notice.isNotEmpty()) Notice(vm.notice) { vm.notice = "" }
+                if (!lockedGate && !phoneSheet && chat.phoneJobs.any { it.optString("stage") == "approval" }) {
+                    GhostButton("Подтвердить тест на ПК", p.accent) { phoneSheet = true }
                 }
-                SecondaryPillButton("Лимиты", Glyph.Pulse) { showLimits = true }
-                if (!lockedGate) GlyphButton(Glyph.Terminal, "Тесты на ПК", highlighted = chat.phoneJobs.any { it.optString("stage") == "approval" }) { phoneSheet = true }
-                GlyphButton(Glyph.Radar, "Радар агентов", tint = if (busy) engineTone else p.muted) { radarSheet = true }
-            }
-            HorizontalDivider(color = p.borderSubtle)
-            if (vm.notice.isNotEmpty()) Notice(vm.notice) { vm.notice = "" }
-            if (!lockedGate && !phoneSheet && chat.phoneJobs.any { it.optString("stage") == "approval" }) {
-                GhostButton("Подтвердить тест на ПК", p.accent) { phoneSheet = true }
-            }
 
-            if (lockedGate) {
-                LockedSessionCard(vm, chat, Modifier.weight(1f))
-            } else {
-                LazyColumn(
-                    Modifier.weight(1f),
-                    state = list,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                ) {
-                    if (chat.loading) {
-                        item {
-                            Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Dots(engineTone)
-                                Spacer(Modifier.width(8.dp))
-                                Label("Открываем разговор", 13.sp, p.muted)
-                            }
-                        }
-                    }
-                    if (items.isEmpty() && !chat.loading) {
-                        item {
-                            ChatEmptyState(chat)
-                        }
-                    }
-                    items(items, key = { when (it) { is Item.Text -> "m${it.index}"; is Item.Actions -> "a${it.start}" } }) { item ->
-                        val itemIndex = when (item) { is Item.Text -> item.index; is Item.Actions -> item.start }
-                        val fresh = remember(chat.sid) { itemIndex >= appearFrom }
-                        val shown = remember { MutableTransitionState(!fresh).apply { targetState = true } }
-                        AnimatedVisibility(
-                            shown,
-                            Modifier.animateItem(),
-                            enter = fadeIn(tween(260)) + slideInVertically(tween(320)) { it / 3 },
-                        ) {
-                            when (item) {
-                                is Item.Text -> if (item.message.role == "user") {
-                                    UserBubble(
-                                        m = item.message,
-                                        attr = attributions.getOrNull(item.index),
-                                    )
-                                } else {
-                                    val attr = attributions.getOrNull(item.index)
-                                    AssistantText(
-                                        m = item.message,
-                                        backend = attr?.backend?.ifBlank { activeBackend } ?: activeBackend,
-                                        attr = attr,
-                                        streaming = busy && item.index == chat.transcript.messages.lastIndex,
-                                        preview = { path -> ServerImagePreview(vm, chat, path) },
-                                    ) { path -> vm.download(path, chat.cwd) }
-                                }
-                                is Item.Actions -> {
-                                    val grpBackend = item.messages.firstOrNull { it.backend.isNotBlank() }?.backend ?: activeBackend
-                                    ActionsGroup(
-                                        item = item,
-                                        running = busy && item.start + item.messages.size == chat.transcript.messages.size,
-                                        backend = grpBackend,
-                                    )
+                if (lockedGate) {
+                    LockedSessionCard(vm, chat, Modifier.weight(1f))
+                } else {
+                    LazyColumn(
+                        Modifier.weight(1f),
+                        state = list,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        if (chat.loading) {
+                            item {
+                                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Dots(engineTone)
+                                    Spacer(Modifier.width(8.dp))
+                                    Label("Открываем разговор", 13.sp, p.muted)
                                 }
                             }
                         }
-                    }
-                    val pictures = chat.phoneJobs.flatMap { job ->
-                        val files = job.optJSONObject("result")?.optJSONArray("files")
-                        (0 until (files?.length() ?: 0)).map { files!!.optString(it) }.filter { Downloads.mime(it).startsWith("image/") }
-                    }.distinct()
-                    if (pictures.isNotEmpty()) item(key = "pc-test-pictures") {
-                        TestGallery(vm, chat, pictures)
-                    }
-                    item(key = "status") {
-                        Column {
-                            if (chat.transcript.error.isNotEmpty()) {
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 6.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(p.red.copy(alpha = 0.12f))
-                                        .border(1.dp, p.red.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                                        .padding(12.dp),
-                                ) {
-                                    Label(chat.transcript.error, 13.sp, p.text)
+                        if (items.isEmpty() && !chat.loading) {
+                            item {
+                                ChatEmptyState(chat)
+                            }
+                        }
+                        items(items, key = { when (it) { is Item.Text -> "m${it.index}"; is Item.Actions -> "a${it.start}" } }) { item ->
+                            val itemIndex = when (item) { is Item.Text -> item.index; is Item.Actions -> item.start }
+                            val fresh = remember(chat.sid) { itemIndex >= appearFrom }
+                            val shown = remember { MutableTransitionState(!fresh).apply { targetState = true } }
+                            AnimatedVisibility(
+                                shown,
+                                Modifier.animateItem(),
+                                enter = fadeIn(tween(260)) + slideInVertically(tween(320)) { it / 3 },
+                            ) {
+                                when (item) {
+                                    is Item.Text -> if (item.message.role == "user") {
+                                        UserBubble(
+                                            m = item.message,
+                                            attr = attributions.getOrNull(item.index),
+                                        )
+                                    } else {
+                                        val attr = attributions.getOrNull(item.index)
+                                        AssistantText(
+                                            m = item.message,
+                                            backend = attr?.backend?.ifBlank { activeBackend } ?: activeBackend,
+                                            attr = attr,
+                                            streaming = busy && item.index == chat.transcript.messages.lastIndex,
+                                            preview = { path -> ServerImagePreview(vm, chat, path) },
+                                        ) { path -> vm.download(path, chat.cwd) }
+                                    }
+                                    is Item.Actions -> {
+                                        val grpBackend = item.messages.firstOrNull { it.backend.isNotBlank() }?.backend ?: activeBackend
+                                        ActionsGroup(
+                                            item = item,
+                                            running = busy && item.start + item.messages.size == chat.transcript.messages.size,
+                                            backend = grpBackend,
+                                        )
+                                    }
                                 }
                             }
-                            Spacer(Modifier.height(6.dp))
                         }
+                        val pictures = chat.phoneJobs.flatMap { job ->
+                            val files = job.optJSONObject("result")?.optJSONArray("files")
+                            (0 until (files?.length() ?: 0)).map { files!!.optString(it) }.filter { Downloads.mime(it).startsWith("image/") }
+                        }.distinct()
+                        if (pictures.isNotEmpty()) item(key = "pc-test-pictures") {
+                            TestGallery(vm, chat, pictures)
+                        }
+                        item(key = "status") {
+                            Column {
+                                if (chat.transcript.error.isNotEmpty()) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 6.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(p.red.copy(alpha = 0.12f))
+                                            .border(1.dp, p.red.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                            .padding(12.dp),
+                                    ) {
+                                        Label(chat.transcript.error, 13.sp, p.text)
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                            }
+                        }
+                    }
+                    chat.permissions.firstOrNull()?.let { PermissionCard(it, vm) }
+                    MissingCliBanner(vm, activeBackend)
+                    AnimatedVisibility(
+                        visible = busy,
+                        enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                        exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
+                    ) {
+                        val telemetry = remember(version, busy, chat.transcript.status) {
+                            analyzeTurnTelemetry(chat.transcript.messages, busy, chat.transcript.status)
+                        }
+                        AgentTelemetryPod(
+                            backend = activeBackend,
+                            telemetry = telemetry,
+                            onOpenRadar = { radarSheet = true },
+                        )
                     }
                 }
-                chat.permissions.firstOrNull()?.let { PermissionCard(it, vm) }
-                MissingCliBanner(vm, activeBackend)
-                AnimatedVisibility(
-                    visible = busy,
-                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
-                    exit = fadeOut(tween(140)) + shrinkVertically(tween(180)),
-                ) {
-                    val telemetry = remember(version, busy, chat.transcript.status) {
-                        analyzeTurnTelemetry(chat.transcript.messages, busy, chat.transcript.status)
-                    }
-                    AgentTelemetryPod(
-                        backend = activeBackend,
-                        telemetry = telemetry,
-                        onOpenRadar = { radarSheet = true },
-                    )
-                }
-                Composer(vm, chat, onOpenAgents = { agentsSheet = true })
             }
+            if (!lockedGate) Composer(vm, chat, this@BoxWithConstraints.maxHeight) { agentsSheet = true }
         }
     }
 
@@ -2108,12 +2248,14 @@ fun ChatEmptyState(chat: Chat) {
     var expanded by rememberSaveable(chat.sid) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().padding(vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        PixelMascot(chat.activeBackend(), size = 30.dp)
-        Label("С чего начнём?", 19.sp, p.text, FontWeight.SemiBold)
-        Label(folderName(chat.cwd), 13.sp, p.muted)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PixelMascot(chat.activeBackend(), size = 20.dp)
+            Text(folderName(chat.cwd), fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = p.muted)
+        }
+        Label("С чего начнём?", 24.sp, p.text, FontWeight.SemiBold)
         GhostButton(if (expanded) "Скрыть примеры" else "Примеры запросов", p.muted) { expanded = !expanded }
         if (expanded) {
             for ((title, prompt) in listOf(
@@ -2178,7 +2320,7 @@ fun MissingCliBanner(vm: RelayViewModel, activeBackend: String) {
 @Composable
 fun UserBubble(m: Message, attr: MessageAttribution? = null) {
     val p = LocalPalette.current
-    val bubbleShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 9.dp, bottomStart = 22.dp)
+    val bubbleShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomEnd = 3.dp, bottomStart = 12.dp)
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalAlignment = Alignment.End) {
         if (attr != null && (attr.who.isNotEmpty() || attr.toWhom.isNotEmpty())) {
             val bTone = backendColor(p, attr.backend)
@@ -2247,13 +2389,13 @@ fun AssistantText(
     val whoTitle = attr?.who?.ifBlank { engineSignatureTitle(effectiveBackend) } ?: engineSignatureTitle(effectiveBackend)
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         FlowRow(
-            Modifier.padding(bottom = 5.dp),
+            Modifier.padding(top = 5.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 PixelMascot(effectiveBackend, size = 18.dp)
-                Label(whoTitle, 11.5.sp, engineTone, FontWeight.SemiBold, maxLines = 1)
+                Label(whoTitle, 14.sp, p.text, FontWeight.SemiBold, maxLines = 1)
             }
             if (attr != null && attr.toWhom.isNotEmpty()) {
                 Label("→ ${attr.toWhom}", 11.sp, p.muted, maxLines = 1)
@@ -2852,14 +2994,11 @@ fun megabytes(bytes: Long) = if (bytes < 1024 * 1024) "${(bytes + 1023) / 1024} 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Composer(vm: RelayViewModel, chat: Chat, onOpenAgents: () -> Unit = {}) {
+fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.ui.unit.Dp, onOpenAgents: () -> Unit = {}) {
     val p = LocalPalette.current
     val busy = chat.version >= 0 && chat.transcript.busy
     val activeBackend = chat.activeBackend()
     val engineTone = backendColor(p, activeBackend)
-    if (vm.transfers.isNotEmpty()) Column(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState())) {
-        for (t in vm.transfers) key(t.id) { TransferCard(vm, t) }
-    }
     val online = vm.link == Link.Online
     var apiSettings by remember { mutableStateOf(false) }
     if (apiSettings) vm.current?.let { server -> ApiDialog(vm, server) { apiSettings = false } }
@@ -2870,7 +3009,7 @@ fun Composer(vm: RelayViewModel, chat: Chat, onOpenAgents: () -> Unit = {}) {
 
     if (settingsOpen) {
         Sheet({ settingsOpen = false }) {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+            Column {
                 Label("Настройки ответа", 18.sp, p.text, FontWeight.SemiBold)
                 FlowRow(
                     Modifier.fillMaxWidth().padding(top = 7.dp),
@@ -2957,79 +3096,115 @@ fun Composer(vm: RelayViewModel, chat: Chat, onOpenAgents: () -> Unit = {}) {
     }
 
     val suggestions = slashMatches(chat.draft, vm.commandsFor(activeBackend))
-    if (chat.queued.isNotEmpty()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .padding(top = 6.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(p.side)
-                .border(1.dp, p.line, RoundedCornerShape(12.dp))
-                .padding(10.dp),
-        ) {
-            Label("В очереди: ${chat.queued.size} — ответ придёт по порядку, даже если закрыть приложение", 12.sp, p.muted)
-            for ((i, q) in chat.queued.withIndex()) Label("${i + 1}  $q", 13.sp, p.text, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+    Column(Modifier.fillMaxWidth().heightIn(max = availableHeight * 0.23f).verticalScroll(rememberScrollState())) {
+        if (vm.transfers.isNotEmpty()) Column(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState())) {
+            for (t in vm.transfers) key(t.id) { TransferCard(vm, t) }
         }
-    }
-    AnimatedVisibility(
-        chat.outbox.isNotEmpty(),
-        enter = fadeIn(tween(200)) + expandVertically(tween(220)),
-        exit = fadeOut(tween(160)) + shrinkVertically(tween(180)),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .padding(top = 6.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(p.side)
-                .border(1.dp, p.amber.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                .padding(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Dots(p.amber)
-                Spacer(Modifier.width(8.dp))
-                Label(
-                    if (vm.link == Link.Online) "Отправляем ${chat.outbox.size}…" else "Нет связи · ${chat.outbox.size} уйдёт после переподключения",
-                    12.sp, p.muted,
-                )
+        if (chat.queued.isNotEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.side)
+                    .border(1.dp, p.line, RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+            ) {
+                Label("В очереди: ${chat.queued.size} — ответ придёт по порядку, даже если закрыть приложение", 12.sp, p.muted)
+                for ((i, q) in chat.queued.withIndex()) Label("${i + 1}  $q", 13.sp, p.text, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
             }
-            for ((i, q) in chat.outbox.withIndex()) Label("${i + 1}  $q", 13.sp, p.text, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
         }
-    }
-    AnimatedVisibility(suggestions.isNotEmpty()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .padding(top = 6.dp)
-                .heightIn(max = 260.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(p.elevated)
-                .specularBorder(RoundedCornerShape(14.dp), p.specularTop, p.line)
-                .verticalScroll(rememberScrollState())
-                .padding(4.dp),
+        AnimatedVisibility(
+            chat.outbox.isNotEmpty(),
+            enter = fadeIn(tween(200)) + expandVertically(tween(220)),
+            exit = fadeOut(tween(160)) + shrinkVertically(tween(180)),
         ) {
-            for (c in suggestions.take(12)) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable { insertCommand("/${c.name} ") }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Label("/${c.name}", 14.sp, p.accent, FontWeight.SemiBold)
-                        if (c.hint.isNotEmpty()) Label("  ${c.hint}", 12.sp, p.muted, maxLines = 1)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(p.side)
+                    .border(1.dp, p.amber.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .padding(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Dots(p.amber)
+                    Spacer(Modifier.width(8.dp))
+                    Label(
+                        if (vm.link == Link.Online) "Отправляем ${chat.outbox.size}…" else "Нет связи · ${chat.outbox.size} уйдёт после переподключения",
+                        12.sp, p.muted,
+                    )
+                }
+                for ((i, q) in chat.outbox.withIndex()) Label("${i + 1}  $q", 13.sp, p.text, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        AnimatedVisibility(suggestions.isNotEmpty()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 6.dp)
+                    .heightIn(max = 260.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(p.elevated)
+                    .specularBorder(RoundedCornerShape(14.dp), p.specularTop, p.line)
+                    .verticalScroll(rememberScrollState())
+                    .padding(4.dp),
+            ) {
+                for (c in suggestions.take(12)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { insertCommand("/${c.name} ") }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Label("/${c.name}", 14.sp, p.accent, FontWeight.SemiBold)
+                            if (c.hint.isNotEmpty()) Label("  ${c.hint}", 12.sp, p.muted, maxLines = 1)
+                        }
+                        if (c.description.isNotEmpty()) Label(c.description, 12.sp, p.muted, maxLines = 2)
                     }
-                    if (c.description.isNotEmpty()) Label(c.description, 12.sp, p.muted, maxLines = 2)
+                }
+                Label("/model, /mode и /stop срабатывают сразу, даже во время ответа", 11.sp, p.muted, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+            }
+        }
+
+            if (chat.picked.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (f in chat.picked) key(f) {
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(p.side)
+                                .border(1.dp, p.line, RoundedCornerShape(11.dp))
+                                .padding(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (f.preview != null) {
+                                PickedImagePreview(f)
+                            } else {
+                                Box(Modifier.size(38.dp).clip(RoundedCornerShape(7.dp)).background(p.elevated), contentAlignment = Alignment.Center) {
+                                    VectorGlyph(Glyph.Paperclip, p.accent, size = 16.dp)
+                                }
+                            }
+                            Column(Modifier.padding(horizontal = 8.dp).widthIn(max = 136.dp)) {
+                                Label(f.name, 12.sp, p.text, maxLines = 1)
+                                Label(megabytes(f.bytes.size.toLong()), 11.sp, p.muted)
+                            }
+                            IconButton(Icons.Default.Close, "Убрать") { vm.unpick(chat, f) }
+                        }
+                    }
                 }
             }
-            Label("/model, /mode и /stop срабатывают сразу, даже во время ответа", 11.sp, p.muted, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-        }
-    }
 
+    }
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetMultipleContents()
     ) { uris ->
@@ -3069,47 +3244,16 @@ fun Composer(vm: RelayViewModel, chat: Chat, onOpenAgents: () -> Unit = {}) {
         }
     }
 
-    val containerShape = RoundedCornerShape(25.dp)
+    val containerShape = RoundedCornerShape(12.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 10.dp)
             .clip(containerShape)
             .background(p.surface)
             .border(1.dp, p.borderSubtle, containerShape)
             .padding(start = 11.dp, end = 10.dp, top = 11.dp, bottom = 7.dp),
     ) {
-        if (chat.picked.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (f in chat.picked) key(f) {
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(p.side)
-                            .border(1.dp, p.line, RoundedCornerShape(11.dp))
-                            .padding(5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (f.preview != null) {
-                            PickedImagePreview(f)
-                        } else {
-                            Box(Modifier.size(38.dp).clip(RoundedCornerShape(7.dp)).background(p.elevated), contentAlignment = Alignment.Center) {
-                                VectorGlyph(Glyph.Paperclip, p.accent, size = 16.dp)
-                            }
-                        }
-                        Column(Modifier.padding(horizontal = 8.dp).widthIn(max = 136.dp)) {
-                            Label(f.name, 12.sp, p.text, maxLines = 1)
-                            Label(megabytes(f.bytes.size.toLong()), 11.sp, p.muted)
-                        }
-                        IconButton(Icons.Default.Close, "Убрать") { vm.unpick(chat, f) }
-                    }
-                }
-            }
-        }
-
         BasicTextField(
             value = editor,
             onValueChange = { value ->
@@ -3118,7 +3262,7 @@ fun Composer(vm: RelayViewModel, chat: Chat, onOpenAgents: () -> Unit = {}) {
             },
             textStyle = TextStyle(color = p.text, fontSize = 15.sp),
             cursorBrush = SolidColor(engineTone),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).animateContentSize(tween(160)).heightIn(min = 26.dp, max = 148.dp).focusRequester(focus)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).animateContentSize(tween(160)).heightIn(min = 26.dp, max = (availableHeight * 0.18f).coerceIn(26.dp, 148.dp)).focusRequester(focus)
                 .semantics { contentDescription = "Поле сообщения" },
             decorationBox = { inner ->
                 Box {
@@ -3187,7 +3331,7 @@ fun Composer(vm: RelayViewModel, chat: Chat, onOpenAgents: () -> Unit = {}) {
             val ready = (chat.draft.isNotBlank() || chat.picked.isNotEmpty()) && !chat.isLockedGate()
             if (busy) {
                 Box(
-                    Modifier.size(42.dp).pressBounce().clip(CircleShape).background(p.elevated).border(1.dp, p.line, CircleShape).clickable { vm.stop() },
+                    Modifier.size(46.dp).pressBounce().clip(CircleShape).background(p.elevated).border(1.dp, p.line, CircleShape).clickable { vm.stop() },
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(p.red))
@@ -3199,10 +3343,10 @@ fun Composer(vm: RelayViewModel, chat: Chat, onOpenAgents: () -> Unit = {}) {
                 exit = androidx.compose.animation.scaleOut(tween(140)) + fadeOut(tween(100))) {
                 Box(
                     Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(sendFill)
-                        .border(1.dp, if (ready) p.accent else p.borderSubtle, CircleShape)
+                        .border(1.dp, if (ready) p.accent else p.borderSubtle, RoundedCornerShape(10.dp))
                         .pressBounce()
                         .clickable { if (ready) vm.submit() else if (vm.link == Link.Off) vm.reconnectNow() },
                     contentAlignment = Alignment.Center,
@@ -3471,26 +3615,42 @@ fun AuthSheet(vm: RelayViewModel, flow: AuthFlowState) {
 @Composable
 fun SettingsScreen(vm: RelayViewModel) {
     val p = LocalPalette.current
+    var choosingTheme by rememberSaveable { mutableStateOf(false) }
+    if (choosingTheme) Sheet({ choosingTheme = false }) {
+        Label("Цветовая тема", 20.sp, p.text, FontWeight.SemiBold)
+        Spacer(Modifier.height(12.dp))
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            for (theme in THEMES) ThemeTile(theme, vm.theme == theme.id) {
+                vm.chooseTheme(theme.id)
+                choosingTheme = false
+            }
+        }
+    }
     val back = { vm.screen = if (vm.current != null && vm.link != Link.Off) Screen.Sessions else Screen.Servers }
     BackHandler { back() }
     var name by remember { mutableStateOf(vm.actor) }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("Настройки", "40 тем, профиль и агенты сервера", onBack = back)
+        TopBar("Настройки", "Оформление и подключение", onBack = back)
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Compact 3-column grid near the top so "Дракула" fits on 400x860dp without scrolling and all 40 themes scroll smoothly!
             item {
-                Label("Цветовая тема · 40 палитр", 14.sp, p.text, FontWeight.SemiBold)
-                Spacer(Modifier.height(8.dp))
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    for (t in THEMES) ThemeTile(t, vm.theme == t.id) { vm.chooseTheme(t.id) }
+                Label("Обновления Relay", 14.sp, p.text, FontWeight.SemiBold)
+                Label(vm.updateStatus, 12.sp, p.muted)
+                GhostButton("Проверить обновления", p.accent) { vm.checkUpdate(manual = true) }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(p.surface)
+                    .clickable { choosingTheme = true }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Label("Цветовая тема", 16.sp, p.text, FontWeight.SemiBold)
+                        Label(THEMES.firstOrNull { it.id == vm.theme }?.name ?: vm.theme, 13.sp, p.muted)
+                    }
+                    Box(Modifier.size(18.dp).clip(CircleShape).background(p.accent))
                 }
             }
             if (vm.link == Link.Online) {
@@ -3519,7 +3679,7 @@ fun SettingsScreen(vm: RelayViewModel) {
                     Label(vm.notice, 12.sp, p.accent)
                     Spacer(Modifier.height(6.dp))
                 }
-                Label("Relay для Android 0.6.0 · SSH и общие сессии с ПК", 12.sp, p.muted)
+                Label("Relay для Android 0.8.1 · SSH и общие сессии с ПК", 12.sp, p.muted)
                 Spacer(Modifier.height(8.dp))
             }
         }
@@ -3593,7 +3753,6 @@ fun AgentRadarSheet(vm: RelayViewModel, close: () -> Unit) {
 
     Sheet(close) {
         Column(
-            Modifier.heightIn(max = 580.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

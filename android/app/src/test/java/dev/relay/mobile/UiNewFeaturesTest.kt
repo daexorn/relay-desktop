@@ -3,6 +3,7 @@ package dev.relay.mobile
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -108,7 +109,8 @@ class UiNewFeaturesTest {
         rule.onNodeWithText("Лимиты").performClick()
         rule.onNodeWithText("Лимиты агентов").assertExists()
         rule.onAllNodesWithContentDescription("Закрыть лимиты")[0].performClick()
-        rule.onAllNodesWithContentDescription("Тесты на ПК")[0].performClick()
+        rule.onNodeWithContentDescription("Действия чата").performClick()
+        rule.onNodeWithText("Тесты на ПК").performClick()
         rule.onNodeWithText("Связать с ПК").assertExists()
     }
 

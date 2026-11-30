@@ -485,6 +485,27 @@ def directory(value):
     return p
 
 
+def installed_skill_names(backend):
+    home = Path.home()
+    shared = home / ".agents" / "skills"
+    roots = {
+        "claude": [Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude").expanduser() / "skills"],
+        "codex": [shared, Path(os.environ.get("CODEX_HOME") or home / ".codex").expanduser() / "skills"],
+        "agy": [shared, home / ".gemini" / "config" / "skills",
+                home / ".gemini" / "antigravity-cli" / "skills", home / ".gemini" / "skills"],
+        "api": [shared],
+    }
+    names = set()
+    for root in roots[backend]:
+        try:
+            for entry in root.iterdir():
+                if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", entry.name) and (entry / "SKILL.md").is_file():
+                    names.add(entry.name)
+        except OSError:
+            continue
+    return sorted(names, key=str.casefold)
+
+
 def plain(content):
     if isinstance(content, str):
         return content
@@ -2615,7 +2636,7 @@ class Bridge:
 
     def quick_command(self, sid, text, backend="claude", settings=None):
         """Slash commands (`/usage`, `/cost`, `/status`, `/help`, `/model`, `/mode`, `/effort`) answer right away."""
-        match = re.fullmatch(r"\s*/(model|mode|effort|usage|limits|quota|reset-limits|reset-usage|cost|tokens|status|info|help|commands)(?:\s+(\S.*?))?\s*", text, re.IGNORECASE)
+        match = re.fullmatch(r"\s*/(model|mode|effort|usage|limits|quota|reset-limits|reset-usage|cost|tokens|status|info|skills|help|commands)(?:\s+(\S.*?))?\s*", text, re.IGNORECASE)
         if not match:
             return False
         kind = match.group(1).lower()
@@ -2626,7 +2647,14 @@ class Bridge:
         agent = BACKEND_LABELS[backend]
         cat = self.catalog if backend == "claude" else self.backend_catalogs.get(backend)
         models = [item for item in ((cat or {}).get("models") or []) if item["value"].lower() not in ("default", "auto")]
-        if kind == "model":
+        if kind == "skills":
+            if value:
+                reply = "Введи `/skills`, чтобы увидеть установленные навыки."
+            else:
+                names = installed_skill_names(backend)
+                reply = f"### Установленные навыки · {agent}\n\n"
+                reply += "\n".join(f"- `{name}`" for name in names) if names else "В пользовательских каталогах на сервере навыков пока нет."
+        elif kind == "model":
             if not value:
                 current = settings.get("model") or getattr(run, "model", None)
                 if current and str(current).lower() not in ("default", "auto"):
@@ -2737,6 +2765,7 @@ class Bridge:
                 "- `/reset-limits` — доступность разового сброса\n"
                 "- `/cost` (`/tokens`) — токены и инструменты выбранного агента в этой сессии\n"
                 "- `/status` — состояние сервера, установленных CLI и текущей сессии\n"
+                "- `/skills` — установленные навыки выбранного агента на сервере\n"
                 "- `/clear` (`/new`) — начать новую чистую сессию в этой папке\n"
                 "- `/compact` — сжать длинный контекст разговора (Claude Code)\n"
                 "- `/backend claude|codex|agy|api` — переключить агента\n"
@@ -2744,8 +2773,9 @@ class Bridge:
                 "- `/lock` — управление паролем сессии · `/folder` — папки · `/radar` — радар агентов · `/theme` — 40 тем"
             )
         if not (active_run and active_run.busy) and sid not in getattr(self, "peer_running", {}):
-            self.send({"type": "claude", "sid": sid, "data": {"type": "assistant", "relay_backend": backend, "message": {"content": [{"type": "text", "text": reply}]}}})
-            self.send({"type": "claude", "sid": sid, "data": {"type": "result", "relay_backend": backend, "is_error": False, "result": reply}})
+            destination = {"request_only": True} if kind == "skills" else {}
+            self.send({**destination, "type": "claude", "sid": sid, "data": {"type": "assistant", "relay_backend": backend, "message": {"content": [{"type": "text", "text": reply}]}}})
+            self.send({**destination, "type": "claude", "sid": sid, "data": {"type": "result", "relay_backend": backend, "is_error": False, "result": reply}})
         else:
             plain_lines = []
             for line in reply.splitlines():
@@ -3636,7 +3666,7 @@ class Host:
                 clients[0].send(event)
             return
         asking = getattr(CLIENT, "value", None)
-        if asking is not None and kind not in BROADCAST:
+        if asking is not None and (kind not in BROADCAST or event.get("request_only")):
             if asking in clients:
                 asking.send(event)
             elif folder_grant:
@@ -3694,8 +3724,7 @@ class Host:
                 if not isinstance(req, dict):
                     continue
                 if req.get("op") == "_peer":
-                    # A newer host took over: finish what runs here, then exit. It still
-                    # gets every event, but does not keep this host alive.
+                    # Peer subscribers receive events but only attached apps and active runs keep a retiring host alive.
                     client.peer = True
                     self.retiring = True
                     self.quiet_since = 0
@@ -3706,10 +3735,15 @@ class Host:
                                 self.bridge.runs.pop(sid, None)
                     continue
                 peer = self.peer_for(req.get("sid")) if req.get("op") in ("permission", "stop", "control", "prompt") else None
-                if peer is not None and req.get("op") == "prompt" and not (req.get("files") or req.get("images")):
+                if req.get("op") == "prompt" and not (req.get("files") or req.get("images")):
                     # Local statistics belong to the new bridge even when the turn is leased to a peer.
                     command = str(req.get("text") or "").strip().lower()
-                    if command in ("/usage", "/limits", "/quota", "/cost", "/tokens", "/status", "/info", "/help", "/commands") or re.fullmatch(r"/reset-(?:limits|usage)(?:\s+confirm)?", command):
+                    skills = re.fullmatch(r"/skills(?:\s+\S.*?)?", command)
+                    local_stats = peer is not None and (
+                        command in ("/usage", "/limits", "/quota", "/cost", "/tokens", "/status", "/info", "/help", "/commands")
+                        or re.fullmatch(r"/reset-(?:limits|usage)(?:\s+confirm)?", command)
+                    )
+                    if skills or local_stats:
                         threading.Thread(target=self.dispatch, args=(client, req), daemon=True).start()
                         continue
                 if peer is not None:
@@ -3748,7 +3782,7 @@ class Host:
 
     def idle(self):
         with self.lock:
-            if any(not getattr(c, "peer", False) for c in self.clients) and not self.retiring:
+            if any(not getattr(c, "peer", False) for c in self.clients):
                 return False
         if self.retiring:
             return not self.bridge.running()

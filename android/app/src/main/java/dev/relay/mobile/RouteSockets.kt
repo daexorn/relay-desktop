@@ -10,8 +10,12 @@ import java.net.Socket
 /** Resolve and connect on the same default network, including a system VPN. */
 internal class RouteSockets(context: Context) : SocketFactory {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
+    @Volatile var networkInUse: android.net.Network? = null
+        private set
+
     override fun createSocket(host: String, port: Int): Socket {
         val network = manager.activeNetwork ?: throw IOException("На телефоне нет активной сети")
+        networkInUse = network
         val addresses = network.getAllByName(host)
         var failure: IOException? = null
         val until = android.os.SystemClock.elapsedRealtime() + 15000L
@@ -20,6 +24,7 @@ internal class RouteSockets(context: Context) : SocketFactory {
             if (left <= 0) break
             val socket = network.socketFactory.createSocket()
             try {
+                socket.keepAlive = true
                 socket.connect(InetSocketAddress(addr, port), (left / (addresses.size-i)).coerceAtLeast(1L).toInt())
                 return socket
             } catch (e: IOException) {

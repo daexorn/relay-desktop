@@ -158,8 +158,18 @@ private fun ImageViewer(image: ImageBitmap, title: String, action: String?, orig
     val ink = Color(0xfff1f1f3)
     var zoom by remember(image) { mutableFloatStateOf(1f) }
     var pan by remember(image) { mutableStateOf(Offset.Zero) }
+    val appSafe = LocalAppSafePadding.current
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Column(Modifier.fillMaxSize().background(Color(0xff101114)).systemBarsPadding()) {
+        ConfigureFullscreenDialogWindow()
+        val dialogSafe = safeAppInsets().asPaddingValues()
+        val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+        val pad = PaddingValues(
+            start = maxOf(appSafe.calculateLeftPadding(dir), dialogSafe.calculateLeftPadding(dir)),
+            top = maxOf(appSafe.calculateTopPadding(), dialogSafe.calculateTopPadding()),
+            end = maxOf(appSafe.calculateRightPadding(dir), dialogSafe.calculateRightPadding(dir)),
+            bottom = maxOf(appSafe.calculateBottomPadding(), dialogSafe.calculateBottomPadding()),
+        )
+        Column(Modifier.fillMaxSize().background(Color(0xff101114)).padding(pad)) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label(title, 15.sp, ink, FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
                 Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = close),

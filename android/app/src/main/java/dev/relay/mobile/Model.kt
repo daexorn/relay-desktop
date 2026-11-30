@@ -231,6 +231,7 @@ fun builtinSlashCommands(): List<CommandInfo> = listOf(
     CommandInfo("reset-limits", "Проверить доступность разового сброса", ""),
     CommandInfo("cost", "Статистика токенов и вызовов инструментов сессии", ""),
     CommandInfo("status", "Состояние сервера, установленных CLI и текущей сессии", ""),
+    CommandInfo("skills", "Установленные навыки выбранного агента на сервере", ""),
     CommandInfo("clear", "Начать новую чистую сессию в этой папке", ""),
     CommandInfo("compact", "Сжать историю длинного разговора (Claude Code)", ""),
     CommandInfo("model", "Сменить модель агента", "<название>"),

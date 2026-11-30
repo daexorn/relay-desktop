@@ -36,7 +36,9 @@ class Bridge(
     @Volatile private var channel: ChannelExec? = null
     @Volatile private var closed = false
     private val outbox = LinkedBlockingQueue<String>()
-    var fingerprint: String? = null
+    private val routes = RouteSockets(context)
+    val networkInUse get() = routes.networkInUse
+    @Volatile var fingerprint: String? = null
         private set
 
     fun start() {
@@ -60,7 +62,7 @@ class Bridge(
             val jsch = JSch()
             jsch.setHostKeyRepository(Keys(server.fingerprint))
             val s = jsch.getSession(server.user, server.host, server.port)
-            s.setSocketFactory(RouteSockets(context))
+            s.setSocketFactory(routes)
             s.setPassword(password)
             s.userInfo = userInfo(password)
             s.setConfig("PreferredAuthentications", "password,keyboard-interactive")
@@ -69,15 +71,19 @@ class Bridge(
             s.setConfig("kex", KEX)
             s.serverAliveInterval = 20_000
             s.serverAliveCountMax = 3
-            s.connect(15_000)
             session = s
+            if (closed) return
+            s.connect(15_000)
+            if (closed) return
             val helper = helperSource()
             val exec = s.openChannel("exec") as ChannelExec
             exec.setCommand(command(helper.size))
             val input = exec.inputStream
             val output = exec.outputStream
-            exec.connect(15_000)
             channel = exec
+            if (closed) return
+            exec.connect(15_000)
+            if (closed) return
             output.write(helper)
             output.flush()
             Thread({ writer(output) }, "relay-out").apply { isDaemon = true }.start()

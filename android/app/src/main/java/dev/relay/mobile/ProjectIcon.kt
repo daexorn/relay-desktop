@@ -164,8 +164,7 @@ fun ProjectIconEditor(folder: Folder, close: () -> Unit, save: (String) -> Unit)
         source?.let { source = Bitmap.createBitmap(it, 0, 0, it.width, it.height, matrix, true) }
     }
     Sheet(close) {
-        Column(Modifier.heightIn(max = 570.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Label("Значок проекта", 19.sp, p.text, FontWeight.SemiBold)
             Label(folder.name, 13.sp, p.muted, maxLines = 1)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

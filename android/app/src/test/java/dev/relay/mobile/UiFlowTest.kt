@@ -1,5 +1,12 @@
 package dev.relay.mobile
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import org.junit.Assert.assertTrue
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,9 +34,24 @@ class UiFlowTest {
         val vm = RelayViewModel(ApplicationProvider.getApplicationContext())
         vm.screen = Screen.Settings
         rule.setContent { RelayApp(vm) }
+        rule.onNodeWithText("Цветовая тема").performClick()
         rule.onNodeWithText("Дракула").performClick()
         rule.waitForIdle()
         assertEquals("dracula", vm.theme)
+    }
+
+    @Test fun sendButtonFitsAboveKeyboardWithLongQueues() {
+        val vm = RelayViewModel(ApplicationProvider.getApplicationContext())
+        vm.attach(ServerProfile(name = "Test", host = "example"))
+        vm.newChat()
+        val chat = requireNotNull(vm.chat())
+        repeat(25) { chat.outbox.add("Сообщение $it") }
+        chat.draft = "/"
+        rule.setContent { Box(Modifier.size(320.dp, 260.dp)) { ChatScreen(vm) } }
+        val send = rule.onNodeWithContentDescription("Отправить")
+        send.assertIsDisplayed()
+        assertTrue(send.getUnclippedBoundsInRoot().bottom <= 260.dp)
+        rule.onNodeWithContentDescription("Поле сообщения").assertIsDisplayed()
     }
 
     @Test fun typingInANewChatEnablesSendOnlyWhenOnline() {

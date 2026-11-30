@@ -266,12 +266,23 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
     var updateApk by mutableStateOf<java.io.File?>(null)
         private set
     private var checkingUpdate = false
-    fun checkUpdate() {
+    var updateStatus by mutableStateOf("Новые версии загружаются автоматически по сети.")
+        private set
+
+    fun checkUpdate(manual: Boolean = false) {
         if (demo || checkingUpdate) return
         checkingUpdate = true
+        if (manual) updateStatus = "Проверяем версию…"
         Thread {
-            val file = runCatching { Updates.check(getApplication()) }.getOrNull()
-            main.post { updateApk = file; checkingUpdate = false }
+            val result = runCatching { Updates.check(getApplication(), manual) }
+            main.post {
+                checkingUpdate = false
+                result.onSuccess { file ->
+                    updateApk = file
+                    if (file != null) updateStatus = "Обновление загружено и готово к установке."
+                    else if (manual) updateStatus = "В канале обновлений нет более новой версии."
+                }.onFailure { updateStatus = "Не удалось проверить обновления. Проверьте соединение и попробуйте ещё раз." }
+            }
         }.start()
     }
     fun installUpdate() {
@@ -280,13 +291,16 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun routeChanged() {
+    fun routeChanged(active: android.net.Network) {
         val profile = current ?: return
         if (demo || passwordRequest != null || trust != null || savedPassword(profile) == null) return
-        if (bridge != null) {
-            val previous = bridge
+        val previous = bridge
+        if (previous != null) {
+            // An initial callback (including Activity recreation) also announces the current route.
+            val bound = previous.networkInUse ?: return
+            if (bound == active) return
             closed("Сеть изменилась")
-            previous?.close()
+            previous.close()
             // closed clears the active bridge; its queued callbacks are ignored.
         }
         reconnectNow()
@@ -484,7 +498,10 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
             password,
             trust = { fingerprint ->
                 val answer = CompletableFuture<Boolean>()
-                main.post { trust = TrustRequest(profile.name.ifEmpty { profile.host }, fingerprint, answer) }
+                main.post {
+                    if (bridge === b) trust = TrustRequest(profile.name.ifEmpty { profile.host }, fingerprint, answer)
+                    else answer.complete(false)
+                }
                 answer
             },
             onEvent = { value -> main.post { if (bridge === b) safely { handle(value) } } },
@@ -1379,8 +1396,14 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
         if (c.picked.isEmpty() && localCommand(c, command)) return
         val quickSlash = c.picked.isEmpty() && command.substringBefore(' ').lowercase() in setOf(
             "/usage", "/limits", "/quota", "/reset-limits", "/reset-usage", "/cost", "/tokens", "/status", "/info", "/help", "/commands",
-            "/model", "/mode", "/effort"
+            "/model", "/mode", "/effort", "/skills"
         )
+        if (quickSlash && command.substringBefore(' ').equals("/skills", ignoreCase = true) && c.transcript.busy) {
+            send(JSONObject().put("op", "prompt").put("sid", c.sid).put("backend", activeBackend).put("text", command))
+            c.draft = ""
+            c.changed()
+            return
+        }
         val text = if (quickSlash) command else draft
         if (activeBackend == "api" && !quickSlash) {
             profile.api.copy(model = c.apiModel.ifBlank { profile.api.model }).error()?.let {
