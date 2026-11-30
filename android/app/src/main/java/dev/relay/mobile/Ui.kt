@@ -2090,7 +2090,7 @@ fun ChatScreen(vm: RelayViewModel) {
                         }
                         if (items.isEmpty() && !chat.loading) {
                             item {
-                                ChatEmptyState(chat)
+                                ChatEmptyState(chat, Modifier.fillParentMaxHeight(0.76f))
                             }
                         }
                         items(items, key = { when (it) { is Item.Text -> "m${it.index}"; is Item.Actions -> "a${it.start}" } }) { item ->
@@ -2246,12 +2246,14 @@ fun LockedSessionCard(vm: RelayViewModel, chat: Chat, modifier: Modifier = Modif
 }
 
 @Composable
-fun ChatEmptyState(chat: Chat) {
+fun ChatEmptyState(chat: Chat, modifier: Modifier = Modifier) {
     val p = LocalPalette.current
     var expanded by rememberSaveable(chat.sid) { mutableStateOf(false) }
-    Column(
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        EmptyChatGlow(Modifier.matchParentSize())
+        Column(
         Modifier.fillMaxWidth().padding(vertical = 20.dp),
-        horizontalAlignment = Alignment.Start,
+        horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2267,6 +2269,27 @@ fun ChatEmptyState(chat: Chat) {
                 "Сборка и тесты" to "Проверить git status и запустить тесты",
                 "Рой субагентов" to "Разделить задачу между субагентами и свести отчёт",
             )) GhostButton(title) { chat.draft = prompt }
+        }
+    }
+}
+
+}
+
+@Composable
+private fun EmptyChatGlow(modifier: Modifier) {
+    val tint = LocalPalette.current.accent
+    val angle = loopPhase(true, 16000, label = "chat glow") * 2 * kotlin.math.PI
+    Canvas(modifier) {
+        val glow = Offset(size.width * 0.52f, size.height * 0.70f)
+        drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(
+            listOf(tint.copy(alpha = 0.13f), tint.copy(alpha = 0f)), glow, size.minDimension * 0.49f
+        ), size.minDimension * 0.49f, glow)
+        repeat(24) { i ->
+            val x = (0.11f + ((i * 37) % 79) / 100f) * size.width
+            val y = (0.62f + ((i * 17) % 31) / 100f) * size.height
+            drawCircle(tint.copy(alpha = 0.2f), 1.dp.toPx(),
+                Offset(x + kotlin.math.cos(angle + i).toFloat() * 4.dp.toPx(),
+                    y + kotlin.math.sin(angle + i).toFloat() * 5.dp.toPx()))
         }
     }
 }
@@ -3014,12 +3037,9 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
         Sheet({ settingsOpen = false }) {
             Column {
                 Label("Настройки ответа", 18.sp, p.text, FontWeight.SemiBold)
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(top = 7.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Selector(
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp)
+                    .clip(RoundedCornerShape(16.dp)).background(p.side)) {
+                    SettingRow("Агент",
                         label = backendShortLabel(activeBackend),
                         options = listOf(
                             "claude" to "Claude Code",
@@ -3029,8 +3049,6 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
                             "agents" to "Установить агентов…",
                             "settings" to "Настроить API…",
                         ),
-                        accent = true,
-                        accentColor = engineTone,
                     ) { source ->
                         when (source) {
                             "agents" -> {
@@ -3051,7 +3069,7 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
                         }
                     }
 
-                    Selector(
+                    SettingRow("Модель",
                         label = modelLabel(catalog, currentModel),
                         options = catalog.filter { explicitModel(it.value) }.map { it.value to modelLabel(catalog, it.value) },
                     ) {
@@ -3059,18 +3077,17 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
                         vm.liveChange(chat)
                     }
 
-                    Selector(
+                    SettingRow("Режим",
                         label = when (chat.mode) { "auto" -> "Авто"; "acceptEdits" -> "Правки"; "plan" -> "План"; else -> "Подтверждение" },
                         options = listOf("auto" to "Авто", "manual" to "С подтверждением", "acceptEdits" to "Правки файлов", "plan" to "Планирование"),
-                        accent = chat.mode == "auto",
                     ) {
                         chat.mode = it
                         vm.liveChange(chat)
                     }
 
                     if (activeBackend != "agy") {
-                        Selector(
-                            label = "Глубина: " + concreteEffort(chat.effort),
+                        SettingRow("Усилие",
+                            label = concreteEffort(chat.effort),
                             options = listOf("low" to "Низкая", "medium" to "Средняя", "high" to "Высокая", "xhigh" to "Очень высокая", "max" to "Максимальная") +
                                 if (catalog.any { it.value == currentModel && it.ultra }) listOf("ultra" to "Ультра") else emptyList(),
                         ) {
@@ -3081,7 +3098,7 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
 
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    GhostButton("Готово") { settingsOpen = false }
+                    PrimaryButton("Готово", modifier = Modifier.fillMaxWidth()) { settingsOpen = false }
                 }
             }
         }
@@ -3364,6 +3381,26 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
             }
         }
     }
+}
+
+@Composable
+private fun SettingRow(title: String, label: String, options: List<Pair<String, String>>, choose: (String) -> Unit) {
+    val p = LocalPalette.current
+    var open by remember { mutableStateOf(false) }
+    val value = options.firstOrNull { it.first == label }?.second ?: label
+    Box {
+        Row(Modifier.fillMaxWidth().clickable(enabled = options.isNotEmpty()) { open = true }
+            .heightIn(min = 52.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Label(title, 15.sp, p.text, FontWeight.Medium)
+            Spacer(Modifier.weight(1f))
+            Label(value, 14.sp, p.muted, maxLines = 2, modifier = Modifier.fillMaxWidth(0.64f))
+            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = p.muted)
+        }
+        DropdownMenu(open, { open = false }, Modifier.background(p.elevated)) {
+            for ((id, name) in options) DropdownMenuItem({ Label(name) }, { open = false; choose(id) })
+        }
+    }
+    HorizontalDivider(color = p.line)
 }
 
 @Composable

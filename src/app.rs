@@ -1457,17 +1457,10 @@ impl RelayApp {
                 for s in &sessions {
                     if let Some(c) = self.chats.get_mut(&key(&server, &s.id)) {
                         // Messages written from another device or a terminal: pull them into the open chat.
-                        if s.modified > c.synced_modified + 0.25 {
-                            if c.synced_modified > 0.
-                                && c.loaded
-                                && !c.busy
-                                && !c.loading
-                                && selected_sid.as_deref() == Some(s.id.as_str())
-                                && !s.is_locked_gate()
-                            {
-                                self.controller.send(&server, json!({"op":"history","sid":s.id}));
-                            }
-                            c.synced_modified = s.modified;
+                        if selected_sid.as_deref() == Some(s.id.as_str()) && !s.is_locked_gate()
+                            && (!c.loaded || (!c.busy && s.modified != c.synced_modified))
+                        {
+                            self.controller.send(&server, json!({"op":"history","sid":s.id,"modified":s.modified}));
                         }
                         c.title = s.title.clone();
                         c.cwd = s.cwd.clone();
@@ -1623,6 +1616,8 @@ impl RelayApp {
                                     .collect()
                             })
                             .unwrap_or_default();
+                        if messages.is_empty() && !c.messages.is_empty() { return; }
+                        if let Some(modified) = value["modified"].as_f64() { c.synced_modified = modified; }
                         // Pictures from history become previews in their message bubble.
                         let ctx = self.controller.bus.ctx.clone();
                         c.sent_images.clear();

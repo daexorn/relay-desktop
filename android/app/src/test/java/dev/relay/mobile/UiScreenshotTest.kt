@@ -185,6 +185,8 @@ class UiScreenshotTest {
         rule.onNodeWithText("Настройки ответа").assertDoesNotExist()
         rule.onNodeWithContentDescription("Настройки ответа").performClick()
         rule.onNodeWithText("Настройки ответа").assertExists()
+        rule.onNodeWithText("Модель").assertExists()
+        shot("13-response-settings")
         rule.onNodeWithText("Готово").performClick()
         rule.onNodeWithText("Настройки ответа").assertDoesNotExist()
     }

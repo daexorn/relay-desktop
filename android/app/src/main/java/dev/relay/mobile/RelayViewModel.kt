@@ -898,12 +898,9 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
                 sessionsLoaded = true
                 sessions.forEach { s ->
                     chats[s.id]?.let { c ->
-                        if (s.modified > c.syncedModified + 0.25) {
-                            // Written from another device or a terminal: pull it into the open chat.
-                            if (c.syncedModified > 0 && s.id == selected && c.loaded && !c.loading && !c.transcript.busy && !s.locked) {
-                                send(JSONObject().put("op", "history").put("sid", s.id))
-                            }
-                            c.syncedModified = s.modified
+                        if (screen == Screen.Chat && s.id == selected && (!s.locked || s.unlocked) &&
+                            (!c.loaded || (!c.transcript.busy && s.modified != c.syncedModified))) {
+                            send(JSONObject().put("op", "history").put("sid", s.id).put("modified", s.modified))
                         }
                         if (c.outbox.isNotEmpty() && s.id != selected) flushOutbox(c)
                         c.title = s.title
@@ -993,9 +990,15 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
             "history" -> chats[sid]?.let { c ->
                 c.loading = false
                 if ((!c.transcript.busy || !c.loaded) && !c.isLockedGate()) {
-                    c.transcript.loadHistory(value.optJSONArray("messages") ?: JSONArray())
+                    val rows = value.optJSONArray("messages") ?: return
+                    if (rows.length() == 0 && c.transcript.messages.isNotEmpty()) {
+                        flushOutbox(c)
+                        return
+                    }
+                    c.transcript.loadHistory(rows)
                     c.loading = false
                     c.loaded = true
+                    if (!value.isNull("modified")) c.syncedModified = value.optDouble("modified", c.syncedModified)
                     // Opened while the agent is still answering, maybe started from another device.
                     if (sid in running) {
                         c.transcript.busy = true
@@ -1218,7 +1221,7 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
             c.transcript.messages.clear()
             c.permissions.clear()
             c.changed()
-        } else if (!c.transcript.busy) {
+        } else {
             c.loading = !c.loaded
             send(JSONObject().put("op", "history").put("sid", session.id))
             if (chosen in listOf("codex", "agy") && link == Link.Online) {

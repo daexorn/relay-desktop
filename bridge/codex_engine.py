@@ -485,9 +485,9 @@ def native_history(sid):
             con = sqlite3.connect(f"file:{hist_db}?mode=ro", uri=True, timeout=3)
             try:
                 rows = con.execute(
-                    "SELECT item_json FROM thread_items WHERE lower(thread_id) = ? ORDER BY rollout_ordinal ASC LIMIT 1200",
+                    "SELECT item_json FROM thread_items WHERE lower(thread_id) = ? ORDER BY rollout_ordinal ASC",
                     (low,),
-                ).fetchall()
+                )
                 for (raw,) in rows:
                     try:
                         messages.extend(_item_to_messages(json.loads(raw)))
@@ -1064,8 +1064,21 @@ class CodexRun:
                         raise
                     if not notified:
                         self.owner.send({"type": "notice", "sid": self.sid, "message":
-                            "Тред Codex занят. Сообщение в очереди и отправится после освобождения треда."})
+                            "Тред Codex занят. Сообщение в очереди. Если тред останется занят, продолжим здесь в новой ветке."})
                         notified = True
+                    if delay >= 5.0:
+                        # The other client may keep its writer lease while idle.
+                        # Fork includes the native conversation; Relay retains its visible sid.
+                        if self.resume_cancelled.is_set():
+                            raise ValueError("Ожидание треда Codex отменено.")
+                        res = self._rpc("thread/fork", params, timeout=60)
+                        fork_id = (res.get("thread") or {}).get("id")
+                        if not fork_id or fork_id == self.linked_thread_id:
+                            raise ValueError("Codex не вернул новую ветку треда.")
+                        self.thread_id = fork_id
+                        self._load_relay_context(resumed=True)
+                        self.linked_thread_id = fork_id
+                        return
                     self.resume_cancelled.wait(delay)
                     delay = min(delay * 2, 5.0)
             else:

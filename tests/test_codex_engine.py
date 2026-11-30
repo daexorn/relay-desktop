@@ -39,6 +39,19 @@ class CodexResumeLifecycleTest(unittest.TestCase):
         self.assertNotIn("thread/start", methods)
         self.assertEqual(run.thread_id, thread)
 
+        fork = str(uuid.uuid4())
+        run.thread_id = None
+        run.initialized = False
+        run._rpc.reset_mock()
+        run._rpc.side_effect = [{}, {}, *[ValueError("thread already has an active writer")] * 6,
+                                {"thread": {"id": fork}}]
+        with mock.patch.object(engine, "has_native_session", return_value=True):
+            engine.CodexRun._ensure_thread(run)
+        self.assertEqual(run.thread_id, fork)
+        self.assertEqual(run.linked_thread_id, fork)
+        self.assertEqual(run._rpc.call_args.args[0], "thread/fork")
+        self.assertEqual(run._rpc.call_args.args[1]["threadId"], thread)
+
 
 FAKE_CODEX = """#!/usr/bin/env python3
 import json, os, sys

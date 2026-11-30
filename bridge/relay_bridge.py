@@ -3183,7 +3183,7 @@ class Bridge:
                     else:
                         messages = self.transcripts.history(sid)
                 messages = self.meta.enrich_turns(sid, messages)
-                self.send({"type": "history", "sid": sid, "messages": messages})
+                self.send({"type": "history", "sid": sid, "messages": messages, "modified": req.get("modified")})
             elif op == "folders":
                 path = directory(req.get("path"))
                 children = []
@@ -3308,9 +3308,17 @@ class Bridge:
                                 raise ValueError(f"Рабочая папка чата недоступна на сервере: {cwd}") from None
                             raise
                         native_backend = 'codex' if native_codex else 'agy' if native_agy else None
-                        if native_backend and backend != native_backend:
+                        if native_backend and (backend != native_backend or native_codex):
                             adapter = self.codex if native_codex else self.agy
-                            existing = self.transcripts.import_native(sid, cwd, native_backend, adapter['native_history'](sid))
+                            try:
+                                prior = adapter['native_history'](sid)
+                            except ValueError:
+                                if native_backend != backend:
+                                    raise
+                                # A native thread may already exist before its first history item.
+                                prior = []
+                            if prior or backend != native_backend:
+                                existing = self.transcripts.import_native(sid, cwd, native_backend, prior)
                         resume_flag = bool(existing or native_backend)
                         if backend == 'api':
                             run = self.api['ApiRun'](self, sid, cwd, model, mode, resume_flag, effort, api)
