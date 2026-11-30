@@ -4,6 +4,25 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.view.Gravity
+import android.text.Spanned
+import org.commonmark.node.Document
+import org.commonmark.node.Node
+import org.commonmark.ext.gfm.tables.TableBlock
+import org.commonmark.ext.gfm.tables.TableCell
+import org.commonmark.ext.gfm.tables.TableRow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
 import android.text.Layout
 import android.text.method.LinkMovementMethod
 import android.text.style.AlignmentSpan
@@ -79,6 +98,7 @@ object Formulas {
  * above, so `x_i` inside a sentence lines up with the words. Block formulas shrink to fit.
  */
 class MathSpan(private val math: JLatexMathDrawable, private val block: Boolean, private val room: () -> Int) : ReplacementSpan() {
+    val widthPx get() = math.intrinsicWidth + 2
     private val pad = if (block) (math.intrinsicHeight * 0.12f).roundToInt().coerceIn(4, 24) else 0
 
     // Formulas are never shrunk: one that does not fit the line is taken out of the text and
@@ -195,9 +215,9 @@ fun MarkdownText(text: String, p: Palette, modifier: Modifier = Modifier, stream
     // Display formulas are drawn on their own at full size and scroll sideways when wide,
     // instead of being squeezed into the text width.
     androidx.compose.foundation.layout.Column(modifier) {
-        for ((i, part) in parts.withIndex()) {
+        for (part in parts) {
             if (part.math) FormulaBlock(part.text, p)
-            else if (part.text.isNotBlank()) MarkdownSegment(part.text.trim('\n'), p, androidx.compose.ui.Modifier.fillMaxWidth(), onFile, i)
+            else if (part.text.isNotBlank()) MarkdownSegment(part.text.trim('\n'), p, androidx.compose.ui.Modifier.fillMaxWidth(), onFile)
         }
     }
 }
@@ -227,39 +247,118 @@ private fun FormulaBlock(latex: String, p: Palette) {
     }
 }
 
-@Composable
-private fun MarkdownSegment(text: String, p: Palette, modifier: Modifier, onFile: ((String) -> Unit)?, key: Int) {
-    val context = LocalContext.current
-    val holder = remember { arrayOfNulls<TextView>(1) }
-    val engine = remember(p) {
-        val fallback = context.resources.displayMetrics.widthPixels - (40 * context.resources.displayMetrics.density).roundToInt()
-        markwon(context, p, { holder[0]?.let { it.width - it.paddingLeft - it.paddingRight }?.takeIf { it > 0 } ?: fallback }, onFile)
+private sealed interface MarkdownBlock {
+    data class Prose(val content: Spanned) : MarkdownBlock
+    data class Table(val rows: List<List<Cell>>) : MarkdownBlock
+    data class Cell(val content: Spanned, val alignment: TableCell.Alignment?, val header: Boolean)
+}
+
+private fun Node.children() = generateSequence(firstChild) { it.next }.toList()
+
+private fun markdownBlocks(engine: Markwon, text: String): List<MarkdownBlock> {
+    val document = engine.parse(text)
+    val nodes = document.children()
+    if (nodes.none { it is TableBlock }) return listOf(MarkdownBlock.Prose(engine.render(document)))
+    val blocks = mutableListOf<MarkdownBlock>()
+    var prose = Document()
+    fun flush() {
+        if (prose.firstChild != null) blocks.add(MarkdownBlock.Prose(engine.render(prose)))
+        prose = Document()
     }
-    var relayout: ((TextView) -> Unit)? = null
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            TextView(ctx).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_SP)
-                setLineSpacing(0f, 1.15f)
-                movementMethod = LinkMovementMethod.getInstance()
-                setTextIsSelectable(true)
-                holder[0] = this
-                // Tables and wide formulas measure themselves by the view width: lay out again once it is known.
-                addOnLayoutChangeListener { v, l, _, r, _, ol, _, or_, _ ->
-                    if (r - l != or_ - ol && r - l > 0) (v as TextView).post { v.tag = null; v.requestLayout(); v.invalidate(); relayout?.invoke(v) }
+    for (node in nodes) {
+        if (node !is TableBlock) {
+            prose.appendChild(node)
+            continue
+        }
+        flush()
+        val rows = node.children().flatMap { it.children() }.filterIsInstance<TableRow>()
+        blocks.add(MarkdownBlock.Table(rows.map { row ->
+            row.children().filterIsInstance<TableCell>().map { cell ->
+                val inline = Document()
+                cell.children().forEach(inline::appendChild)
+                MarkdownBlock.Cell(engine.render(inline), cell.alignment, cell.isHeader)
+            }
+        }))
+    }
+    flush()
+    return blocks
+}
+
+@Composable
+private fun MarkdownSegment(text: String, p: Palette, modifier: Modifier, onFile: ((String) -> Unit)?) {
+    val context = LocalContext.current
+    val fileHandler = rememberUpdatedState(onFile)
+    val handlesFiles = onFile != null
+    val engine = remember(context, p, handlesFiles) {
+        markwon(context, p, onFile = if (handlesFiles) ({ path -> fileHandler.value?.invoke(path); Unit }) else null)
+    }
+    val blocks = remember(engine, text) { markdownBlocks(engine, text) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (block in blocks) when (block) {
+            is MarkdownBlock.Prose -> MarkdownView(engine, block.content, p, Modifier.fillMaxWidth())
+            is MarkdownBlock.Table -> MarkdownTable(engine, block, p)
+        }
+    }
+}
+
+@Composable
+private fun MarkdownTable(engine: Markwon, table: MarkdownBlock.Table, p: Palette) {
+    val count = table.rows.maxOfOrNull { it.size } ?: return
+    if (count == 0) return
+    val density = LocalDensity.current
+    val minimums = remember(table, density) {
+        List(count) { index ->
+            val mathWidth = table.rows.flatMap { row ->
+                val text = row.getOrNull(index)?.content ?: return@flatMap emptyList()
+                text.getSpans(0, text.length, MathSpan::class.java).map { it.widthPx }
+            }.maxOrNull() ?: 0
+            maxOf(64.dp, with(density) { mathWidth.toDp() } + 16.dp)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val minimumWidth = minimums.fold(0.dp) { total, w -> total + w }
+        val spare = (maxWidth - minimumWidth).coerceAtLeast(0.dp) / count
+        Column(Modifier.horizontalScroll(rememberScrollState())) {
+            table.rows.forEach { row ->
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.background(if (row.firstOrNull()?.header == true) p.surface else p.base)) {
+                    for (index in 0 until count) {
+                        val width = minimums[index] + spare
+                        val cell = row.getOrNull(index)
+                        if (cell == null) Spacer(Modifier.width(width))
+                        else MarkdownView(engine, cell.content, p, Modifier.width(width).padding(8.dp),
+                            cell.header, when (cell.alignment) {
+                                TableCell.Alignment.CENTER -> Gravity.CENTER_HORIZONTAL
+                                TableCell.Alignment.RIGHT -> Gravity.RIGHT
+                                else -> Gravity.LEFT
+                            })
+                    }
                 }
+                Spacer(Modifier.width(minimumWidth + spare * count)
+                    .height(1.dp).background(p.line))
             }
-        },
-        update = { view ->
-            holder[0] = view
-            view.setTextColor(p.text.toArgb())
-            view.highlightColor = p.accent.copy(alpha = 0.3f).toArgb()
-            relayout = { v -> engine.setMarkdown(v, text); v.tag = text to p }
-            if (view.tag != text to p) {
-                engine.setMarkdown(view, text)
-                view.tag = text to p
-            }
-        },
-    )
+        }
+    }
+}
+
+@Composable
+private fun MarkdownView(engine: Markwon, content: Spanned, p: Palette, modifier: Modifier,
+                         header: Boolean = false, gravity: Int = Gravity.START) {
+    AndroidView(modifier = modifier, factory = { ctx ->
+        TextView(ctx).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, TEXT_SP)
+            setLineSpacing(0f, 1.15f)
+            movementMethod = LinkMovementMethod.getInstance()
+            setTextIsSelectable(true)
+        }
+    }, update = { view ->
+        view.gravity = gravity
+        view.setTypeface(Typeface.DEFAULT, if (header) Typeface.BOLD else Typeface.NORMAL)
+        view.setTextColor(p.text.toArgb())
+        view.highlightColor = p.accent.copy(alpha = 0.3f).toArgb()
+        if (view.tag !== content) {
+            engine.setParsedMarkdown(view, content)
+            view.tag = content
+        }
+    })
 }

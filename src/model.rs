@@ -500,7 +500,7 @@ fn default_true() -> bool {
 /// Shared 44-theme catalog across Desktop GUI, Relay TUI, and Android (32 dark + 12 light):
 /// `(id, label, is_light, [base, side, rail, surface, line, text, muted, accent])`.
 pub const THEME_SPECS: [(&str, &str, bool, [u32; 8]); 44] = [
-    ("graphite", "Графит", false, [0x10141a, 0x151b23, 0x0c1016, 0x1b242e, 0x2a3643, 0xe6edf3, 0x8d9cab, 0x83c4b3]),
+    ("graphite", "Графит", false, [0x141616, 0x171919, 0x111313, 0x202323, 0x393d3c, 0xf1f2ec, 0xb0b5b2, 0xadd4be]),
     ("midnight", "Полночь", false, [0x0f1520, 0x141d2b, 0x0b111b, 0x1b2739, 0x2b3b52, 0xe5edf9, 0x95a5bd, 0x89aef1]),
     ("obsidian", "Обсидиан", false, [0x0d0f12, 0x12151a, 0x090b0e, 0x191d24, 0x2a303b, 0xedeff2, 0x9098a6, 0xe5b567]),
     ("tokyo", "Токио", false, [0x1a1b26, 0x16161e, 0x111219, 0x24283b, 0x343b58, 0xc0caf5, 0x7982a9, 0x7aa2f7]),
@@ -666,6 +666,7 @@ pub fn builtin_slash_commands() -> Vec<CommandInfo> {
         ("reset-limits", "Проверить доступность разового сброса", ""),
         ("cost", "Статистика токенов и вызовов инструментов сессии", ""),
         ("status", "Состояние сервера, CLI-агентов и текущей сессии", ""),
+        ("skills", "Установленные навыки выбранного агента на сервере", ""),
         ("clear", "Начать новую чистую сессию в текущей папке", ""),
         ("compact", "Сжать длинный контекст разговора", ""),
         ("backend", "Переключить агента: claude, codex, agy, api", "claude|codex|agy|api"),

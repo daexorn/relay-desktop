@@ -685,7 +685,7 @@ impl CommonMarkViewerInternal {
 
             let Table { header, rows } = parse_table(events);
             let columns = header.len().max(rows.iter().map(Vec::len).max().unwrap_or(0)).max(1);
-            let available = ui.available_width().min(max_width).max(120.);
+            let available = ui.available_width().min(max_width).max(1.);
             let mut weights = vec![5.0f32; columns];
             // Relay: a formula cannot wrap, so its column has to be at least that wide.
             let mut formula_widths = vec![0.0f32; columns];

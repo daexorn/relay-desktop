@@ -147,6 +147,7 @@ fn rect_id(rect: Rect) -> egui::Id {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Icon {
+    Backend(&'static str),
     Browser,
     Key,
     Back,
@@ -201,6 +202,7 @@ pub fn icon(p: &egui::Painter, r: Rect, which: Icon, color: Color32) {
         ));
     };
     match which {
+        Icon::Backend(backend) => paint_engine_icon(p, r, backend),
         Icon::Browser => {
             p.circle_stroke(c, 8. * z, s);
             line((-8., 0.), (8., 0.));
@@ -543,12 +545,12 @@ pub fn backend_color(backend: &str, light: bool) -> Color32 {
 }
 
 pub fn backend_icon(backend: &str) -> Icon {
-    match backend {
-        "codex" => Icon::Terminal,
-        "agy" => Icon::Orbit,
-        "api" => Icon::Bolt,
-        _ => Icon::Spark,
-    }
+    Icon::Backend(match backend {
+        "codex" => "codex",
+        "agy" => "agy",
+        "api" => "api",
+        _ => "claude",
+    })
 }
 
 pub fn phase_color(phase: crate::model::ToolPhase, light: bool) -> Color32 {
@@ -570,72 +572,34 @@ pub fn phase_icon(phase: crate::model::ToolPhase) -> Icon {
 /// Top stripes intentionally removed for a clean, band-free matte header.
 pub fn ambient_horizon(_painter: &egui::Painter, _rect: Rect, _color: Color32, _light: bool) {}
 
-/// Claude mark: the orange spark of uneven rays.
 fn paint_claude_mark(painter: &egui::Painter, rect: Rect) {
-    const LENGTHS: [f32; 12] = [1.0, 0.80, 0.94, 0.78, 0.98, 0.84, 0.90, 0.76, 0.97, 0.82, 0.92, 0.79];
-    let color = Color32::from_rgb(217, 119, 87);
-    let c = rect.center();
-    let r = rect.width().min(rect.height()) * 0.5;
-    for (i, l) in LENGTHS.iter().enumerate() {
-        let a = -std::f32::consts::FRAC_PI_2
-            + i as f32 * std::f32::consts::TAU / LENGTHS.len() as f32
-            + if i % 2 == 1 { 0.05 } else { -0.03 };
-        let u = Vec2::new(a.cos(), a.sin());
-        let n = Vec2::new(-u.y, u.x);
-        let (base, tip) = (r * 0.135, (r * 0.06).max(0.5));
-        let end = c + u * (r * l - tip);
-        painter.add(egui::Shape::convex_polygon(
-            vec![c + n * base, end + n * tip, end - n * tip, c - n * base],
-            color,
-            Stroke::NONE,
-        ));
-        painter.circle_filled(end, tip, color);
-    }
-    painter.circle_filled(c, r * 0.2, color);
+    paint_brand_texture(painter, rect, "Claude", include_bytes!("../android/app/src/main/res/drawable-nodpi/claude.png"), Color32::WHITE);
 }
 
-/// OpenAI blossom for Codex: six interlaced links, in the text colour of the theme.
+/// White mask rasterized from Android's ic_openai.xml, tinted for the current theme.
 fn paint_openai_mark(painter: &egui::Painter, rect: Rect) {
-    let color = if painter.ctx().style().visuals.dark_mode {
-        Color32::from_rgb(236, 236, 236)
-    } else {
-        Color32::from_rgb(20, 20, 20)
-    };
-    let c = rect.center();
-    let r = rect.width().min(rect.height()) * 0.5;
-    let (length, radius, width, offset) = (r * 0.95, r * 0.24, (r * 0.11).max(1.1), r * 0.36);
-    for k in 0..6 {
-        let a = (k as f32 * 60.).to_radians();
-        let u = Vec2::new(a.cos(), a.sin());
-        let n = Vec2::new(-u.y, u.x);
-        let center = c + n * offset;
-        let half = length * 0.5 - radius;
-        let mut points = Vec::with_capacity(40);
-        for (end, from) in [(half, -90f32), (-half, 90.)] {
-            for step in 0..=18 {
-                let t = (from + step as f32 * 10.).to_radians();
-                points.push(center + u * end + (u * t.cos() + n * t.sin()) * radius);
-            }
-        }
-        painter.add(egui::Shape::closed_line(points, Stroke::new(width, color)));
-    }
+    let tint = if painter.ctx().style().visuals.dark_mode { 236 } else { 20 };
+    paint_brand_texture(painter, rect, "OpenAI", include_bytes!("../assets/openai.png"), Color32::from_gray(tint));
 }
 
 fn paint_antigravity_mark(painter: &egui::Painter, rect: Rect) {
+    paint_brand_texture(painter, rect, "Antigravity", include_bytes!("../android/app/src/main/res/drawable-nodpi/antigravity.png"), Color32::WHITE);
+}
+
+fn paint_brand_texture(painter: &egui::Painter, rect: Rect, name: &'static str, bytes: &[u8], tint: Color32) {
     let ctx = painter.ctx();
-    let id = egui::Id::new("antigravity-brand-mark");
+    let id = egui::Id::new(("relay-agent-mark", name));
     let texture = ctx.data(|data| data.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
-        let bytes = include_bytes!("../android/app/src/main/res/drawable-nodpi/antigravity.png");
-        let image = image::load_from_memory(bytes).expect("bundled Antigravity PNG").into_rgba8();
+        let image = image::load_from_memory(bytes).expect("bundled agent PNG").into_rgba8();
         let pixels = egui::ColorImage::from_rgba_unmultiplied(
             [image.width() as usize, image.height() as usize], image.as_raw(),
         );
-        let texture = ctx.load_texture("Antigravity", pixels, egui::TextureOptions::LINEAR);
+        let texture = ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR);
         ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
         texture
     });
     let square = Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(rect.height())));
-    painter.image(texture.id(), square, Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)), Color32::WHITE);
+    painter.image(texture.id(), square, Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)), tint);
 }
 
 fn paint_engine_icon(painter: &egui::Painter, rect: Rect, backend: &str) {
@@ -1169,102 +1133,26 @@ pub fn badge(ui: &mut egui::Ui, text: &str, color: Color32, p: Palette) {
 
 pub fn starter_card(
     ui: &mut egui::Ui,
-    title: &str,
-    detail: &str,
-    which: Icon,
-    p: Palette,
-) -> Response {
-    let (r, response) =
-        ui.allocate_exact_size(Vec2::new(ui.available_width(), 64.), Sense::click());
-    let t = ui.ctx().animate_bool_with_time(
-        response.id.with("hover"),
-        response.hovered(),
-        duration(ui.ctx(), 0.16),
-    );
-    ui.painter().rect_filled(r, 12., mix(p.side, p.surface, 0.55 + 0.45 * t));
-    ui.painter().rect_stroke(
-        r,
-        12.,
-        Stroke::new(1.0_f32, mix(p.line, accent(), 0.14 + t * 0.42)),
-        egui::StrokeKind::Inside,
-    );
-    specular_rim(ui.painter(), r, 12., !ui.visuals().dark_mode);
-    let tile = Rect::from_center_size(egui::pos2(r.left() + 31., r.center().y), Vec2::splat(36.));
-    ui.painter()
-        .rect_filled(tile, 10., mix(p.surface, accent(), 0.08 + 0.14 * t));
-    icon(
-        ui.painter(),
-        tile.shrink(8.5),
-        which,
-        mix(p.muted, accent(), 0.35 + 0.65 * t),
-    );
-    let painter = ui.painter().with_clip_rect(r.shrink2(Vec2::new(12., 0.)));
-    painter.text(
-        egui::pos2(r.left() + 60., r.top() + 21.),
-        egui::Align2::LEFT_CENTER,
-        title,
-        FontId::proportional(13.5),
-        p.text,
-    );
-    painter.text(
-        egui::pos2(r.left() + 60., r.top() + 43.),
-        egui::Align2::LEFT_CENTER,
-        detail,
-        FontId::proportional(11.5),
-        p.muted,
-    );
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-pub fn bento_card(
-    ui: &mut egui::Ui,
     width: f32,
     title: &str,
     detail: &str,
     which: Icon,
-    tint: Color32,
     p: Palette,
 ) -> Response {
-    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 92.), Sense::click());
-    let t = ui.ctx().animate_bool_with_time(
-        response.id.with("hover"),
-        response.hovered(),
-        duration(ui.ctx(), 0.18),
-    );
-    ui.painter()
-        .rect_filled(r, 13., mix(p.side, mix(p.surface, tint, 0.07), 0.6 + 0.4 * t));
-    ui.painter().rect_stroke(
-        r,
-        13.,
-        Stroke::new(1.0_f32, mix(p.line, tint, 0.18 + 0.45 * t)),
-        egui::StrokeKind::Inside,
-    );
-    specular_rim(ui.painter(), r, 13., !ui.visuals().dark_mode);
-    let tile = Rect::from_min_size(r.min + Vec2::new(14., 12.), Vec2::splat(30.));
-    ui.painter()
-        .rect_filled(tile, 8., mix(p.surface, tint, 0.14 + 0.12 * t));
-    icon(ui.painter(), tile.shrink(6.5), which, tint);
-    chevron(
-        ui.painter(),
-        Rect::from_center_size(Pos2::new(r.right() - 18., r.top() + 27.), Vec2::splat(13.)),
-        0.,
-        mix(p.muted, tint, t),
-    );
-    let painter = ui.painter().with_clip_rect(r.shrink2(Vec2::new(13., 6.)));
-    painter.text(
-        Pos2::new(r.left() + 14., r.top() + 55.),
-        egui::Align2::LEFT_CENTER,
-        title,
-        FontId::proportional(13.5),
-        p.text,
-    );
-    painter.text(
-        Pos2::new(r.left() + 14., r.top() + 74.),
-        egui::Align2::LEFT_CENTER,
-        detail,
-        FontId::proportional(11.0),
-        p.muted,
-    );
+    let text_width = (width - 58.).max(1.);
+    let title_text = ui.painter().layout(title.into(), FontId::proportional(13.5), p.text, text_width);
+    let detail_text = ui.painter().layout(detail.into(), FontId::proportional(12.), p.muted, text_width);
+    let content_height = title_text.size().y + 3. + detail_text.size().y;
+    let height = (content_height + 20.).max(56.);
+    let (r, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), duration(ui.ctx(), 0.15));
+    ui.painter().rect_filled(r, 8., mix(p.side, p.surface, 0.45 + 0.55 * hover));
+    let mark = Rect::from_center_size(Pos2::new(r.left() + 24., r.center().y), Vec2::splat(20.));
+    icon(ui.painter(), mark, which, mix(p.muted, accent(), hover));
+    let start = Pos2::new(r.left() + 44., r.center().y - content_height * 0.5);
+    let detail_start = start + Vec2::new(0., title_text.size().y + 3.);
+    ui.painter().galley(start, title_text, p.text);
+    ui.painter().galley(detail_start, detail_text, p.muted);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

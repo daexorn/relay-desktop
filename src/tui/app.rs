@@ -24,6 +24,7 @@ use std::{
 
 pub const COMMANDS: &[(&str, &str)] = &[
     ("/usage", "Лимиты, время обновления и токены"),
+    ("/skills", "Установленные навыки агента"),
     ("/reset-limits", "Проверить доступность разового сброса"),
     ("/cost", "Статистика токенов и вызовов инструментов сессии"),
     ("/status", "Состояние сервера, установленных CLI и сессии"),
@@ -2290,7 +2291,7 @@ impl App {
             "/add"=>self.ask_field(Field::Add{server:Server::default(),stage:0},String::new()),
             "/sessions"=>{self.refresh();self.popup=Some(Popup::Picker{kind:Picker::Sessions,search:Editor::new(arg.into()),index:0});},
             "/resume"=>if arg.is_empty(){self.ask_field(Field::Resume,String::new());}else if uuid::Uuid::parse_str(arg).is_err(){self.notice="Укажи UUID сессии".into();}else if let Some(session)=self.active.as_ref().and_then(|h|self.remote.get(h)).and_then(|r|r.sessions.iter().find(|s|s.id==arg)).cloned(){self.open_session(session);}else{self.notice="Сессия не найдена в списке. /refresh обновит список.".into();},
-            "/usage"|"/limits"|"/quota"|"/reset-limits"|"/reset-usage"|"/cost"|"/tokens"|"/status"|"/info" => {
+            "/usage"|"/limits"|"/quota"|"/reset-limits"|"/reset-usage"|"/cost"|"/tokens"|"/status"|"/info"|"/skills" => {
                 if let (Some(host), Some(c)) = (self.active.as_ref(), self.chat()) {
                     self.controller.send(host, json!({"op":"prompt","sid":c.sid,"cwd":c.cwd,"backend":c.backend,
                         "text":line,"model":c.model,"mode":c.mode,"effort":c.effort}));

@@ -612,9 +612,7 @@ fun PixelMascot(backend: String, size: Dp = 22.dp, modifier: Modifier = Modifier
         return
     }
     if (backend in setOf("claude", "pet")) {
-        Canvas(modifier.size(size)) {
-            drawClaudeMark()
-        }
+        Image(androidx.compose.ui.res.painterResource(R.drawable.claude), null, modifier.size(size))
         return
     }
     val icon = icons[backend] ?: icons.getValue("claude")

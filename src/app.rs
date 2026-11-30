@@ -2077,7 +2077,7 @@ impl RelayApp {
                 c.queue_paused = true;
                 true
             }
-            "/usage" | "/limits" | "/quota" | "/reset-limits" | "/reset-usage" | "/cost" | "/tokens" | "/status" | "/info" | "/help" | "/commands"
+            "/usage" | "/limits" | "/quota" | "/reset-limits" | "/reset-usage" | "/cost" | "/tokens" | "/status" | "/info" | "/help" | "/commands" | "/skills"
                 if c.busy && c.images.is_empty() =>
             {
                 self.controller.send(
@@ -2126,6 +2126,7 @@ impl RelayApp {
                         | "/tokens"
                         | "/status"
                         | "/info"
+                        | "/skills"
                         | "/help"
                         | "/commands"
                 )
@@ -2469,9 +2470,10 @@ impl RelayApp {
     }
     fn sidebar(&mut self, ctx: &egui::Context) {
         let p = design::animated_palette(ctx, self.settings.light);
+        let max_width = (ctx.screen_rect().width() * 0.34).clamp(214., 360.);
         let side_panel = egui::SidePanel::left("sessions")
-            .default_width(276.)
-            .width_range(240.0..=360.0)
+            .default_width(264_f32.min(max_width))
+            .width_range(214.0..=max_width)
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
@@ -3186,7 +3188,7 @@ impl RelayApp {
         }
         let background = ui.painter().add(egui::Shape::Noop);
         let row = egui::Frame::new()
-            .inner_margin(egui::Margin { left: 15, right: 10, top: 8, bottom: 8 })
+            .inner_margin(egui::Margin { left: 12, right: 8, top: 6, bottom: 6 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width().max(120.));
                 ui.spacing_mut().item_spacing.y = 2.;
@@ -3215,36 +3217,13 @@ impl RelayApp {
                     ui.spacing_mut().interact_size.y = 14.;
                     ui.spacing_mut().item_spacing.x = 5.;
                     let place = folder_name(&session.cwd);
-                    let row_backend = if crate::model::valid_backend(&session.backend) {
-                        session.backend.as_str()
-                    } else if let Some(b) = self.settings.session_backends.get(&k).filter(|b| crate::model::valid_backend(b)) {
-                        b.as_str()
-                    } else {
-                        "claude"
-                    };
-                    let b_col = design::backend_color(row_backend, self.settings.light);
-                    let b_short = match row_backend {
-                        "codex" => "Codex",
-                        "agy" => "AGY",
-                        "api" => "API",
-                        _ => "Claude",
-                    };
-                    let b_galley = ui.painter().layout_no_wrap(
-                        b_short.into(),
-                        FontId::proportional(9.5),
-                        b_col,
-                    );
-                    let (br, _) = ui.allocate_exact_size(
-                        Vec2::new(b_galley.size().x + 9., 15.),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter()
-                        .rect_filled(br, 4.5, design::mix(p.surface, b_col, 0.16));
-                    ui.painter().galley(
-                        egui::pos2(br.left() + 4.5, br.center().y - b_galley.size().y * 0.5),
-                        b_galley,
-                        b_col,
-                    );
+                    let row_backend = self.settings.servers.iter().find(|profile| profile.id == server)
+                        .map(|profile| self.settings.session_backend(profile, &k, Some(&session.backend)))
+                        .unwrap_or_else(|| session.backend.clone());
+                    let b_col = design::backend_color(&row_backend, self.settings.light);
+                    let (mark, response) = ui.allocate_exact_size(Vec2::splat(15.), egui::Sense::hover());
+                    design::engine_icon(ui, mark, &row_backend);
+                    response.on_hover_text(crate::model::backend_short_label(&row_backend));
 
                     let meta = if busy {
                         format!("активен · {place}")
@@ -3271,14 +3250,8 @@ impl RelayApp {
         let response = ui.interact(row.rect, ui.id().with(&session.id), egui::Sense::click());
         let t = ctx.animate_bool_with_time(response.id.with("active"), selected, 0.18);
         let hover = ctx.animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-        let mut shapes = vec![egui::Shape::rect_filled(row.rect, 10., design::mix(p.side, design::mix(p.surface, accent(), 0.11), t.max(hover * 0.45)))];
+        let mut shapes = vec![egui::Shape::rect_filled(row.rect, 10., design::mix(p.side, p.surface, t.max(hover * 0.6)))];
         if selected {
-            shapes.push(egui::Shape::rect_stroke(
-                row.rect,
-                10.,
-                Stroke::new(1.0_f32, design::mix(p.line, accent(), 0.30)),
-                egui::StrokeKind::Inside,
-            ));
             let pill_h = (row.rect.height() - 24.).clamp(12., 19.);
             shapes.push(egui::Shape::rect_filled(
                 egui::Rect::from_center_size(
@@ -3501,11 +3474,9 @@ impl RelayApp {
                         let title=chat.map(|c|c.title.clone()).unwrap_or_else(||"Рабочее пространство".into());
                         let cwd=chat.map(|c|c.cwd.clone()).unwrap_or_default();
                         let fresh=chat.is_some_and(|c|c.messages.is_empty() && !c.loading && !c.busy);
-                        let chat_busy=chat.is_some_and(|c|c.busy);
                         let sid_opt=chat.map(|c|c.sid.clone());
                         let chat_locked=chat.is_some_and(|c|c.locked);
                         let chat_unlocked=chat.is_none_or(|c|c.unlocked);
-                        let active_badge=self.server().zip(self.current_key()).map(|(srv, k)| crate::model::backend_short_label(&self.backend_for_chat(&srv, &k)));
                         ui.horizontal(|ui|{
                             let compact_hdr = ui.available_width() < 540.;
                             let right_reserve = if compact_hdr {
@@ -3515,37 +3486,20 @@ impl RelayApp {
                             } else {
                                 176.
                             };
-                            let available=(ui.available_width()-right_reserve).max(90.);
+                            let available=(ui.available_width()-right_reserve-ui.spacing().item_spacing.x).max(1.);
                             ui.allocate_ui_with_layout(Vec2::new(available,44.),Layout::top_down(Align::Min),|ui|{
                                 ui.set_width(available);
                                 ui.horizontal(|ui|{
                                     ui.spacing_mut().item_spacing.x = 6.;
-                                    if chat_busy {
-                                        let (orb,_)=ui.allocate_exact_size(Vec2::new(18., 15.),egui::Sense::hover());
-                                        design::engine_icon(ui, orb, &active_backend_id);
-                                    } else if chat_locked {
-                                        let (lr,_)=ui.allocate_exact_size(Vec2::splat(14.),egui::Sense::hover());
-                                        design::icon(ui.painter(),lr,if chat_unlocked{Icon::Unlock}else{Icon::Lock},if chat_unlocked{GREEN}else{accent()});
-                                    } else {
-                                        let (mr,_)=ui.allocate_exact_size(Vec2::new(16., 14.),egui::Sense::hover());
-                                        design::engine_icon(ui, mr, &active_backend_id);
-                                    }
-                                    ui.add(egui::Label::new(RichText::new(title).size(15.).color(p.text)).truncate());
+                                    let (mark, _) = ui.allocate_exact_size(Vec2::splat(20.), egui::Sense::hover());
+                                    design::engine_icon(ui, mark, &active_backend_id);
+                                    ui.add(egui::Label::new(RichText::new(title).strong().size(16.).color(p.text)).truncate());
                                 });
                                 ui.horizontal(|ui|{
                                     ui.spacing_mut().item_spacing.x = 6.;
                                     let (r,_)=ui.allocate_exact_size(Vec2::splat(12.),egui::Sense::hover());design::icon(ui.painter(),r,Icon::Folder,p.muted);
-                                    let response=ui.add(egui::Label::new(RichText::new(if cwd.is_empty(){"Выбери подключение"}else{folder_name(&cwd)}).size(11.5).color(p.muted)).sense(egui::Sense::click())).on_hover_text(&cwd);
+                                    let response=ui.add(egui::Label::new(RichText::new(if cwd.is_empty(){"Выбери подключение"}else{folder_name(&cwd)}).size(11.5).color(p.muted)).truncate().sense(egui::Sense::click())).on_hover_text(&cwd);
                                     if fresh && (!chat_locked || chat_unlocked) && response.clicked(){self.open_folders();}
-                                    if let Some(b_name) = active_badge {
-                                        design::mini_pill(
-                                            ui,
-                                            Some(design::backend_icon(&active_backend_id)),
-                                            b_name,
-                                            active_engine_col,
-                                            p,
-                                        );
-                                    }
                                 });
                             });
                             if let Some(server)=self.server(){
@@ -3781,12 +3735,6 @@ impl RelayApp {
                                             if narrow { 23. } else { 27. },
                                             p.text,
                                         );
-                                        label(
-                                            ui,
-                                            "Выбери движок агента или стартовый сценарий ниже",
-                                            12.5,
-                                            p.muted,
-                                        );
                                     });
                                 });
                                 ui.add_space(16.);
@@ -3865,56 +3813,23 @@ impl RelayApp {
                                 ui.add_space(18.);
 
                                 let missions = [
-                                    (
-                                        "Изучить проект",
-                                        "Архитектура, ключевые модули и точки входа",
-                                        Icon::Search,
-                                        design::phase_color(crate::model::ToolPhase::Research, light),
-                                    ),
-                                    (
-                                        "Посмотреть изменения",
-                                        "Проверить git diff, тесты и узкие места",
-                                        Icon::Terminal,
-                                        design::phase_color(crate::model::ToolPhase::Terminal, light),
-                                    ),
-                                    (
-                                        "Улучшить код и дизайн",
-                                        "Внести правки и проверить сборку",
-                                        Icon::Pencil,
-                                        design::phase_color(crate::model::ToolPhase::Edit, light),
-                                    ),
-                                    (
-                                        "Запустить субагентов",
-                                        "Параллельные агенты для сложных задач",
-                                        Icon::Orbit,
-                                        design::phase_color(crate::model::ToolPhase::Subagent, light),
-                                    ),
+                                    ("Изучить проект", "Архитектура, ключевые модули и точки входа", Icon::Search),
+                                    ("Посмотреть изменения", "Проверить git diff, тесты и узкие места", Icon::Terminal),
+                                    ("Улучшить код и дизайн", "Внести правки и проверить сборку", Icon::Pencil),
+                                    ("Запустить субагентов", "Параллельные агенты для сложных задач", Icon::Orbit),
                                 ];
-                                if narrow {
-                                    for (m_title, m_det, m_ic, _) in missions {
-                                        if design::starter_card(ui, m_title, m_det, m_ic, p).clicked()
-                                        {
-                                            picked_starter = Some(m_title.into());
-                                        }
-                                        ui.add_space(8.);
-                                    }
-                                } else {
-                                    let col_w = ((width - 10.) * 0.5).max(160.);
-                                    for pair in missions.chunks(2) {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 10.;
-                                            for &(m_title, m_det, m_ic, m_tint) in pair {
-                                                if design::bento_card(
-                                                    ui, col_w, m_title, m_det, m_ic, m_tint, p,
-                                                )
-                                                .clicked()
-                                                {
-                                                    picked_starter = Some(m_title.into());
-                                                }
+                                let columns = if narrow { 1 } else { 2 };
+                                let card_width = (ui.available_width() - 8. * (columns - 1) as f32) / columns as f32;
+                                for row in missions.chunks(columns) {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.;
+                                        for &(title, detail, mark) in row {
+                                            if design::starter_card(ui, card_width, title, detail, mark, p).clicked() {
+                                                picked_starter = Some(title.into());
                                             }
-                                        });
-                                        ui.add_space(10.);
-                                    }
+                                        }
+                                    });
+                                    ui.add_space(4.);
                                 }
                             });
                         });
@@ -4745,12 +4660,6 @@ impl RelayApp {
                 top: 13,
                 bottom: 9,
             })
-            .shadow(egui::epaint::Shadow {
-                offset: [0, 4],
-                blur: 18,
-                spread: 0,
-                color: Color32::from_black_alpha(18),
-            })
             .show(ui, |ui| {
                 if !chat.images.is_empty() {
                     let mut remove = None;
@@ -4801,8 +4710,8 @@ impl RelayApp {
                 {
                     send = true;
                 }
-                let compact =
-                    ui.available_width() < if chat.mode == "manual" { 820. } else { 740. };
+                let settings_id = ui.make_persistent_id(("response-settings", k));
+                let mut settings_open = ui.data(|data| data.get_temp::<bool>(settings_id)).unwrap_or(false);
                 ui.add_space(4.);
                 ui.horizontal(|ui| {
                     ui.add_space(-2.);
@@ -4812,19 +4721,18 @@ impl RelayApp {
                     {
                         attach = true;
                     }
-                    if !compact {
-                        api_settings::backend_picker(ui, &mut backend, &mut configure_api, &mut login_provider, &mut open_agents, installed_flags, chat.busy, p);
-                        let is_api = backend == "api";
-                        composer_selectors(
-                            ui,
-                            chat,
-                            &mut tests,
-                            &models,
-                            &backend,
-                            if is_api { Some(&mut api_model) } else { None },
-                            (!is_worker_session).then_some((active_orchestra.is_some(), &mut open_orchestra_dlg)),
-                            p,
-                        );
+                    let selected_model = if backend == "api" { &api_model } else { &chat.model };
+                    let label = if ui.available_width() < 300. {
+                        String::new()
+                    } else {
+                        model_label(&models, selected_model)
+                    };
+                    if design::chip(ui, &label, Icon::Settings, p, settings_open)
+                        .on_hover_text("Настройки ответа · агент, модель, глубина и режим")
+                        .clicked()
+                    {
+                        settings_open = !settings_open;
+                        ui.data_mut(|data| data.insert_temp(settings_id, settings_open));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.;
@@ -4876,7 +4784,7 @@ impl RelayApp {
                         }
                     });
                 });
-                if compact {
+                if settings_open {
                     ui.add_space(4.);
                     ui.horizontal_wrapped(|ui| {
                         api_settings::backend_picker(ui, &mut backend, &mut configure_api, &mut login_provider, &mut open_agents, installed_flags, chat.busy, p);

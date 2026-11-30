@@ -375,12 +375,15 @@ class PrivateSessionsAndInstallerTest(unittest.TestCase):
                 finally:
                     b.close()
 
-    def test_slash_commands_usage_cost_status_help_work_across_all_backends(self):
+    def test_slash_commands_usage_cost_status_skills_help_work_across_all_backends(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             sid = str(uuid.uuid4())
             projects = home / ".claude/projects"
             make_transcript(projects, sid, "тест команд", "ответ")
+            skill = home / ".agents/skills/example-skill"
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("---\nname: example-skill\n---\n")
             events = []
             with mock.patch.dict(os.environ, {"HOME": str(home), "RELAY_BOARD_DIR": str(home / "no-shared")}):
                 b = bridge.Bridge(send=events.append, transcripts=bridge.Transcripts(projects))
@@ -389,6 +392,10 @@ class PrivateSessionsAndInstallerTest(unittest.TestCase):
                         ("/usage", "claude", "Лимиты и расход"),
                         ("/cost", "codex", "Статистика сессии"),
                         ("/status", "agy", "Статус Relay"),
+                        ("/skills", "codex", "`example-skill`"),
+                        ("/skills", "agy", "`example-skill`"),
+                        ("/skills", "api", "`example-skill`"),
+                        ("/skills", "claude", "навыков пока нет"),
                         ("/help", "api", "Быстрые команды Relay"),
                     ):
                         events.clear()

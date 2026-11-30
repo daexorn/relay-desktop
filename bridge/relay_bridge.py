@@ -1741,11 +1741,17 @@ class Run:
             self.write(message)
             self.owner.run_state(self)
             return
-        self.write(message)
-        self.relay_context = ""
+        # The stdout reader can receive the complete reply as soon as stdin is flushed.
         self.turns += 1
         self.busy = True
         self.last_activity = time.monotonic()
+        try:
+            self.write(message)
+        except Exception:
+            self.turns = max(0, self.turns - 1)
+            self.busy = self.turns > 0 or bool(self.background)
+            raise
+        self.relay_context = ""
         self.owner.run_state(self)
 
     def control(self, subtype, **fields):

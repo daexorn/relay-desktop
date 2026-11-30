@@ -559,6 +559,22 @@ class ProtocolTests(unittest.TestCase):
             self.assertFalse(first.closed)
             self.assertIsNone(first.process.poll())
 
+    def test_prompt_reserves_turn_before_cli_can_reply_and_rolls_back_failed_write(self):
+        self.prompt()
+        self.wait("permission")
+        run = self.host.runs[self.sid]
+        turns = run.turns
+
+        def failed_flush(message):
+            self.assertTrue(run.busy)
+            self.assertEqual(run.turns, turns + 1)
+            raise BrokenPipeError("closed")
+
+        with mock.patch.object(run, "write", side_effect=failed_flush), self.assertRaises(BrokenPipeError):
+            run.prompt("next turn")
+        self.assertEqual(run.turns, turns)
+        self.assertTrue(run.busy)
+
     def test_auth_error_pauses_even_a_successful_cli_result_without_retrying(self):
         self.cli.write_text(FAKE.replace("elif r.get('type')=='user':", """elif r.get('type')=='user':
   if r['message']['content'][0].get('text')=='auth-failure':

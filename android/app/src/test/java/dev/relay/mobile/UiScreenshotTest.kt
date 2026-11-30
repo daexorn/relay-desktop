@@ -1,5 +1,11 @@
 package dev.relay.mobile
 
+import androidx.core.view.descendants
+import android.widget.TextView
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertTrue
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import android.graphics.Canvas
@@ -181,6 +187,29 @@ class UiScreenshotTest {
         rule.onNodeWithText("Настройки ответа").assertExists()
         rule.onNodeWithText("Готово").performClick()
         rule.onNodeWithText("Настройки ответа").assertDoesNotExist()
+    }
+
+    @Test fun narrowTableKeepsWrappedCellsAndFollowingTextOnSeparateRows() {
+        val text = """
+            | Оружие | §B§ | §p§ |
+            |---|---|---|
+            | Длинный двуручный меч | 12 | 0.1 |
+
+            - Важно: броня вычитается после крита
+        """.trimIndent().replace('§', '$')
+        rule.setContent { MarkdownText(text, palette("graphite"), Modifier.width(240.dp)) }
+        rule.runOnIdle {
+            val views = (rule.activity.window.decorView as android.view.ViewGroup).descendants.filterIsInstance<TextView>().toList()
+            fun cell(prefix: String) = views.single { it.text.startsWith(prefix) }
+            fun y(view: TextView) = IntArray(2).also(view::getLocationOnScreen)[1]
+            val header = cell("Оружие")
+            val body = cell("Длинный")
+            val after = cell("Важно")
+            assertTrue(body.lineCount > 1)
+            assertTrue(y(header) + header.height < y(body))
+            assertTrue(y(body) + body.height < y(after))
+            assertTrue(y(cell("12")) + cell("12").height < y(after))
+        }
     }
 
     @Test fun chatWithFormulas() {
