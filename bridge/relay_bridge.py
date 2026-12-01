@@ -1527,7 +1527,7 @@ def validate_effort(effort, backend="claude"):
     return effort
 
 
-def command(binary, sid, resume, model, mode, effort="default"):
+def command(binary, sid, resume, model, mode, effort="default", *, transcript=None):
     validate_effort(effort)
     if mode not in ("manual", "auto", "acceptEdits", "plan"):
         raise ValueError("Неизвестный режим работы.")
@@ -1535,7 +1535,11 @@ def command(binary, sid, resume, model, mode, effort="default"):
         raise ValueError("Некорректное название модели.")
     args = [binary, "-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose",
             "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", mode]
-    args.append(("--resume=" if resume else "--session-id=") + valid_id(sid))
+    ident = valid_id(sid)
+    if resume and transcript is not None:
+        args.append("--resume=" + str(transcript.absolute()))
+    else:
+        args.append(("--resume=" if resume else "--session-id=") + ident)
     if model and model != "default":
         args += ["--model", model]
     if effort != "default":
@@ -1585,7 +1589,7 @@ class Run:
         env = dict(os.environ)
         env.pop("CLAUDECODE", None)  # The transport is not a nested terminal conversation.
         env["CLAUDE_CODE_ENTRYPOINT"] = "relay-desktop"
-        args = command(owner.binary, sid, resume, model, mode, effort)
+        args = command(owner.binary, sid, resume, model, mode, effort, transcript=existing)
         # No Relay system prompt: only the user's own instructions and cluster coordination roles are passed.
         system_prompt = AGENT_ROLES.get(self.agent_role, "")
         servers = {}

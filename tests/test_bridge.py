@@ -523,7 +523,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(first.closed)
         self.assertNotEqual(first.process.pid,second.process.pid)
         self.assertEqual(second.effort,'high')
-        self.assertIn('--resume='+self.sid,second.process.args)
+        self.assertIn('--resume='+str(self.host.transcripts.find(self.sid)),second.process.args)
         self.assertEqual(second.process.args[second.process.args.index('--effort')+1],'high')
 
     def save_transcript(self):
@@ -545,7 +545,7 @@ class ProtocolTests(unittest.TestCase):
             second=self.host.runs[self.sid]
             self.assertTrue(first.closed)
             self.assertNotEqual(first.process.pid,second.process.pid)
-            self.assertIn('--resume='+self.sid,second.process.args)
+            self.assertIn('--resume='+str(self.host.transcripts.find(self.sid)),second.process.args)
             self.assertEqual(second.turns,1)
             for stream in (first.process.stdin,first.process.stdout,first.process.stderr):stream.close()
 
@@ -599,7 +599,7 @@ class ProtocolTests(unittest.TestCase):
         second=self.host.runs[self.sid]
         self.assertTrue(first.closed)
         self.assertNotEqual(first.process.pid,second.process.pid)
-        self.assertIn('--resume='+self.sid,second.process.args)
+        self.assertIn('--resume='+str(self.host.transcripts.find(self.sid)),second.process.args)
         for stream in (first.process.stdin,first.process.stdout,first.process.stderr):stream.close()
 
     def test_idle_cleanup_keeps_active_background_pending_and_cluster_work(self):
@@ -620,7 +620,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(run.closed)
         self.assertNotIn(self.sid,self.host.runs)
         self.prompt();self.wait('permission')
-        self.assertIn('--resume='+self.sid,self.host.runs[self.sid].process.args)
+        self.assertIn('--resume='+str(self.host.transcripts.find(self.sid)),self.host.runs[self.sid].process.args)
         for stream in (run.process.stdin,run.process.stdout,run.process.stderr):stream.close()
 
     def test_catalog_probe_never_starts_alongside_a_conversation(self):
