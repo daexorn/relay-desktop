@@ -20,6 +20,45 @@ TOOLS = [
 ,
     {"name":"minecraft_test", "description":"Run an automated in-game test on the user's computer: Relay starts its own hidden Minecraft (Fabric) copy with the given mods, executes the scenario and returns report.json, steps.log, the game log and PNG screenshots saved on THIS server (read them with your file tools). The user's normal game profile is not touched and the window never takes focus. Depending on the user's Relay setting the test runs immediately or the user is asked first; if they skip it, continue without claiming in-game verification. Scenario: one step per line, '#' comments. Steps: wait <sec>; wait_screen <ScreenClassOrTitle|none> [timeout]; wait_world [timeout]; test_world (create and enter a flat creative world); join <host:port> (offline-mode server); command </cmd>; chat <text>; key <key.inventory|e|escape|...>; click <button text|key:translation.key>; screen (log current screen and its buttons); screenshot <name>; log <text>; quit. Finish with quit. A failing step stops the run with a 'failure' screenshot.", "inputSchema":{"type":"object","properties":{"purpose":{"type":"string","description":"One short sentence shown to the user: what this test checks."},"scenario":{"type":"string"},"mods":{"type":"array","items":{"type":"string"},"description":"Absolute server paths of mod jars to load (the mod under test and its dependencies such as fabric-api)."},"minecraft_version":{"type":"string","description":"Default 1.21.8 (the only version the Relay test bot supports now)."},"loader_version":{"type":"string","description":"Fabric loader; default latest stable."},"timeout_seconds":{"type":"integer","minimum":60,"maximum":900}},"required":["purpose","scenario","mods"],"additionalProperties":False}}
 ]
+ANDROID_ACTIONS = ("inspect", "wallpaper", "shortcut_icon", "display_settings", "home_settings", "launcher_settings", "font_size", "colors", "dark_theme", "wallpaper_picker")
+TOOLS.append({
+    "name": "android_appearance",
+    "description": "Customize the Android phone connected to this Relay chat. Inspect its display, propose wallpaper or a custom shortcut icon, and open the available launcher, font/size, or color settings. For shortcut_icon the user picks the app on their phone. The phone owner previews and confirms changes. For wallpaper or shortcut_icon provide exactly one image file or two or three gradient colors.",
+    "inputSchema": {"type":"object", "required":["action"], "additionalProperties":False, "properties":{
+        "action":{"type":"string","enum":list(ANDROID_ACTIONS)},
+        "target":{"type":"string","enum":["home","lock","both"]},
+        "colors":{"type":"array","minItems":2,"maxItems":3,"items":{"type":"string","pattern":"^#[0-9A-Fa-f]{6}$"}},
+        "server_path":{"type":"string","description":"Absolute path on this server to a PNG, JPEG or WebP under 4 MiB."}
+    }}
+})
+
+def appearance_input(args):
+    action = args.get("action")
+    if action not in ANDROID_ACTIONS:
+        raise ValueError("Unknown Android appearance action")
+    if action not in ("wallpaper", "shortcut_icon"):
+        return {"action": action}
+    target = args.get("target", "home")
+    colors = args.get("colors")
+    path = args.get("server_path")
+    if target not in ("home", "lock", "both") or (colors is None) == (path is None):
+        raise ValueError("Specify a wallpaper target and one image or gradient")
+    if colors is not None:
+        if not isinstance(colors, list) or not 2 <= len(colors) <= 3 or not all(
+            isinstance(c, str) and re.fullmatch(r"#[a-fA-F0-9]{6}", c) for c in colors
+        ):
+            raise ValueError("Expected two or three #RRGGBB colors")
+        return {"action":action, "target":target, "colors":colors}
+    image = Path(path)
+    if not image.is_absolute() or not image.is_file() or image.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise ValueError("Expected an absolute PNG, JPEG or WebP file path")
+    limit = 4 * 1024 * 1024
+    with image.open("rb") as stream:
+        body = stream.read(limit + 1)
+    if not body or len(body) > limit:
+        raise ValueError("Wallpaper image exceeds 4 MiB or is empty")
+    return {"action":action, "target":target, "image":base64.b64encode(body).decode("ascii")}
+
 # Only a paired phone advertises screenshot return paths for local commands.
 PHONE_COMMAND = dict(TOOLS[1], inputSchema={
     **TOOLS[1]["inputSchema"],
@@ -47,17 +86,29 @@ class RelayDesktop:
         self.phone_socket = Path.home() / ".cache/relay-desktop/phone/worker.sock"
         threading.Thread(target=self.accept,daemon=True).start()
 
-    def config(self,sid,tools=("download_file","run_local_command"),phone=False):
+    def config_for_context(self, sid, context):
+        tools = []
+        if context.get("local", True):
+            tools.extend(("download_file", "run_local_command"))
+        if context.get("tests") in ("auto", "ask"):
+            tools.append("minecraft_test")
+        if context.get("android_appearance"):
+            tools.append("android_appearance")
+        window = bool(context.get("window"))
+        phone = bool(context.get("phone")) and not window
+        return json.loads(self.config(sid, tools, phone=phone, window=window))["mcpServers"] if tools else {}
+
+    def config(self,sid,tools=("download_file","run_local_command"),phone=False, window=False):
         self.cancel(sid,revoke=True)
         token=secrets.token_urlsafe(32)
         with self.lock:
-            if phone: tools = tuple(t for t in tools if t in ("minecraft_test", "run_local_command"))
-            self.tokens[token] = (sid, tuple(tools), phone)
+            if phone or window: tools = tuple(t for t in tools if t in ("minecraft_test", "run_local_command", "android_appearance"))
+            self.tokens[token] = (sid, tuple(tools), phone, window)
         script=Path(self.temp.name)/"mcp.py"
         if not script.exists():
             # Source is supplied by the desktop, never fetched from the network.
             script.write_text(SOURCE,encoding="utf-8");script.chmod(0o600)
-        return json.dumps({"mcpServers":{"relay_desktop":{"type":"stdio","command":sys.executable,"args":[str(script)],"env":{"RELAY_DESKTOP_SOCKET":self.path,"RELAY_DESKTOP_TOKEN":token,"RELAY_DESKTOP_TOOLS":",".join(tools),"RELAY_PAIRED_PHONE":"1" if phone else "0"}}}})
+        return json.dumps({"mcpServers":{"relay_desktop":{"type":"stdio","command":sys.executable,"args":[str(script)],"env":{"RELAY_DESKTOP_SOCKET":self.path,"RELAY_DESKTOP_TOKEN":token,"RELAY_DESKTOP_TOOLS":",".join(tools),"RELAY_PAIRED_PHONE":"1" if phone or window else "0"}}}})
 
     def accept(self):
         while not self.closed:
@@ -76,13 +127,14 @@ class RelayDesktop:
             request=json.loads(line)
             with self.lock: grant = self.tokens.get(request.get("token"))
             if not grant:raise ValueError("Desktop connection expired")
-            sid, allowed, phone = grant
+            sid, allowed, phone, window = grant
             tool=request.get("tool");args=request.get("input")
-            if tool not in allowed or (phone and tool not in ("minecraft_test", "run_local_command")) or not isinstance(args,dict):raise ValueError("Unknown desktop action")
-            field={"download_file":"server_path","run_local_command":"command","minecraft_test":"scenario"}[tool]
+            if tool not in allowed or not isinstance(args,dict):raise ValueError("Unknown desktop action")
+            appearance = tool == "android_appearance"
+            field={"android_appearance":"action","download_file":"server_path","run_local_command":"command","minecraft_test":"scenario"}[tool]
             text=args.get(field)
             if not isinstance(text,str) or not text.strip() or len(text)>(65536 if tool=="minecraft_test" else 16000) or "\x00" in text:raise ValueError("Invalid action")
-            if phone and tool == "run_local_command":
+            if (phone or window) and tool == "run_local_command":
                 paths = args.get("preview_files", [])
                 if not isinstance(paths, list) or len(paths)>4 or not all(
                     isinstance(p,str) and 0<len(p)<256 and not Path(p).is_absolute() and ".." not in Path(p).parts
@@ -90,7 +142,9 @@ class RelayDesktop:
                 ):
                     raise ValueError("Ожидалось до четырёх путей к изображениям в рабочей папке ПК")
             wait=600
-            if tool=="minecraft_test":
+            if appearance:
+                args = appearance_input(args)
+            elif tool=="minecraft_test":
                 args,wait=self.test_input(args)
             elif tool=="download_file":
                 path=Path(text).expanduser().resolve()
@@ -107,25 +161,30 @@ class RelayDesktop:
                 self.pending[ident]=item
             event = {"type":"desktop_request","id":ident,"sid":sid,"tool":tool,"input":args}
             try:
-                if phone:
+                if appearance:
+                    self.send(event)
+                elif phone:
                     try:
                         self.run_phone(event, item, wait)
                     except (OSError, ValueError) as error:
                         if not item["event"].is_set(): self.result(ident, {"ok":False,"message":str(error)[:500]})
                 else:
+                    if window:
+                        event["phone_window"] = True
+                        self.phone_update(ident, sid, stage="running", tool=tool, message="Ожидаем результат от Relay на ПК")
                     self.send(event)
-                if not item["event"].wait(wait):raise ValueError("Desktop approval timed out")
+                if not item["event"].wait(wait): self.result(ident, {"ok":False,"message":"Истекло время ожидания ответа от ПК"})
                 result=item["result"]
-                if (tool=="minecraft_test" or (phone and args.get("preview_files"))) and isinstance(result,dict):
+                if (tool=="minecraft_test" or ((phone or window) and args.get("preview_files"))) and isinstance(result,dict):
                     folder=TEST_ROOT/ident
                     result["files"]=sorted(str(p) for p in folder.glob("*") if p.is_file() and not p.name.endswith(".part"))
                     result["folder"]=str(folder)
-                if phone:
+                if (phone or window) and not appearance:
                     self.phone_update(ident, sid, stage="done", payload="", result=result)
                     self.save_phone_result(ident, sid)
             finally:
                 with self.lock:self.pending.pop(ident,None)
-                if not phone:self.send({"type":"desktop_cancel","id":ident,"sid":sid})
+                if not phone or appearance:self.send({"type":"desktop_cancel","id":ident,"sid":sid})
             client.sendall((json.dumps(result,ensure_ascii=False)+"\n").encode())
         except Exception as error:
             try:client.sendall((json.dumps({"ok":False,"message":str(error)[:500]})+"\n").encode())
@@ -289,7 +348,7 @@ class RelayDesktop:
     def result(self,ident,result):
         with self.lock:
             item=self.pending.get(ident)
-            if item:
+            if item and not item["event"].is_set():
                 item["result"]=result;item["event"].set()
 
     def download(self,ident,index=None,send=None):

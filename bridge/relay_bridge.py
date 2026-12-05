@@ -981,6 +981,8 @@ class SessionMeta:
             self.path = shared / "sessions.json"
             if not (shared.is_dir() and os.access(shared, os.W_OK)):
                 self.path = Path.home() / ".config/relay-desktop/sessions.json"
+        self._vault_cache = {}
+        self._vault_lock = threading.Lock()
 
     def read(self):
         try:
@@ -1148,18 +1150,58 @@ class SessionMeta:
     def _hash_lock(password, salt_bytes):
         return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_bytes, 200_000).hex()
 
+    VAULT_CHUNK = 1 << 20  # A multiple of the 32-byte keystream block.
+
     @staticmethod
-    def _xor_keystream(data, enc_key, nonce):
-        out = bytearray(len(data))
-        block_idx = 0
-        for off in range(0, len(data), 32):
-            ks = hmac.digest(enc_key, nonce + block_idx.to_bytes(8, "big"), "sha256")
-            chunk = data[off : off + 32]
-            clen = len(chunk)
-            xored = int.from_bytes(chunk, "big") ^ int.from_bytes(ks[:clen], "big")
-            out[off : off + clen] = xored.to_bytes(clen, "big")
-            block_idx += 1
-        return bytes(out)
+    def _xor_keystream(data, enc_key, nonce, first_block=0):
+        """HMAC-SHA256 counter keystream; whole chunks at once instead of a Python loop per block."""
+        if not data:
+            return b""
+        blocks = (len(data) + 31) // 32
+        # HMAC-SHA256 with the padded key states prepared once: same bytes as hmac.digest, ~2.5x faster.
+        key = hashlib.sha256(enc_key).digest() if len(enc_key) > 64 else enc_key
+        key = key.ljust(64, b"\0")
+        inner = hashlib.sha256(bytes(byte ^ 0x36 for byte in key))
+        inner.update(nonce)
+        outer = hashlib.sha256(bytes(byte ^ 0x5C for byte in key))
+
+        def block(index):
+            head = inner.copy()
+            head.update(index.to_bytes(8, "big"))
+            tail = outer.copy()
+            tail.update(head.digest())
+            return tail.digest()
+
+        stream = b"".join(block(first_block + i) for i in range(blocks))
+        size = len(data)
+        return (int.from_bytes(data, "big") ^ int.from_bytes(stream[:size], "big")).to_bytes(size, "big")
+
+    def _vault_signature(self, low):
+        try:
+            st = (self.vault_dir / f"{low}.vault").stat()
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_size, st.st_ino
+
+    def _remember_vault(self, low, enc_key, payload):
+        signature = self._vault_signature(low)
+        if signature is None or not isinstance(payload, dict):
+            return
+        summary = {key: value for key, value in payload.items() if key != "jsonl"}
+        with self._vault_lock:
+            self._vault_cache[low] = (signature, enc_key, summary)
+
+    def vault_summary(self, sid, enc_key, mac_key):
+        """Every vault field except the transcript text; decrypts only when the file changed."""
+        low = str(sid).lower()
+        with self._vault_lock:
+            cached = self._vault_cache.get(low)
+        if cached and cached[1] == enc_key and cached[0] == self._vault_signature(low):
+            return dict(cached[2])
+        payload = self.open_vault(sid, enc_key, mac_key)
+        if payload is None:
+            return None
+        return {key: value for key, value in payload.items() if key != "jsonl"}
 
     def seal_vault(self, sid, enc_key, mac_key, payload):
         low = str(sid).lower()
@@ -1170,15 +1212,45 @@ class SessionMeta:
         except OSError:
             pass
         nonce = os.urandom(16)
-        compressed = zlib.compress(json.dumps(payload, ensure_ascii=False).encode("utf-8"), level=6)
-        ciphertext = self._xor_keystream(compressed, enc_key, nonce)
-        tag = hmac.digest(mac_key, b"RVLT1" + nonce + ciphertext, "sha256")
-        blob = b"RVLT1" + nonce + tag + ciphertext
+        mac = hmac.new(mac_key, b"RVLT1" + nonce, "sha256")
+        packer = zlib.compressobj(6)
         target = vdir / f"{low}.vault"
-        tmp = vdir / f".{low}.vault.tmp"
-        tmp.write_bytes(blob)
-        os.chmod(tmp, 0o600)
-        tmp.replace(target)
+        tmp = vdir / f".{low}.vault.{os.getpid()}.{threading.get_ident()}.tmp"
+        pending = bytearray()
+        block = 0
+        chunk_size = self.VAULT_CHUNK
+        try:
+            with open(tmp, "wb") as out:
+                os.chmod(tmp, 0o600)
+                out.write(b"RVLT1" + nonce + bytes(32))
+
+                def emit(data, final=False):
+                    nonlocal block
+                    pending.extend(data)
+                    while len(pending) >= chunk_size or (final and pending):
+                        piece = bytes(pending[:chunk_size])
+                        del pending[:chunk_size]
+                        cipher = self._xor_keystream(piece, enc_key, nonce, block)
+                        block += len(piece) // 32
+                        mac.update(cipher)
+                        out.write(cipher)
+
+                for text in json.JSONEncoder(ensure_ascii=False).iterencode(payload):
+                    data = text.encode("utf-8")
+                    for start in range(0, len(data), chunk_size):
+                        emit(packer.compress(data[start:start + chunk_size]))
+                    del data
+                emit(packer.flush(), final=True)
+                out.seek(21)
+                out.write(mac.digest())
+            tmp.replace(target)
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+        self._remember_vault(low, enc_key, payload)
         legacy = vdir / f"{low}.legacy"
         if legacy.exists():
             try:
@@ -1196,15 +1268,31 @@ class SessionMeta:
                 self.seal_vault(sid, enc_key, mac_key, payload)
                 return payload
             return None
-        blob = target.read_bytes()
-        if len(blob) < 53 or blob[:5] != b"RVLT1":
-            raise ValueError("Повреждён зашифрованный контейнер сессии.")
-        nonce, tag, ciphertext = blob[5:21], blob[21:53], blob[53:]
-        expected_tag = hmac.digest(mac_key, b"RVLT1" + nonce + ciphertext, "sha256")
-        if not hmac.compare_digest(tag, expected_tag):
-            raise ValueError("Неверный пароль сессии.")
-        plain = zlib.decompress(self._xor_keystream(ciphertext, enc_key, nonce))
-        return json.loads(plain.decode("utf-8"))
+        chunk_size = self.VAULT_CHUNK
+        with open(target, "rb") as source:
+            head = source.read(53)
+            if len(head) < 53 or head[:5] != b"RVLT1":
+                raise ValueError("Повреждён зашифрованный контейнер сессии.")
+            nonce, tag = head[5:21], head[21:53]
+            mac = hmac.new(mac_key, b"RVLT1" + nonce, "sha256")
+            for piece in iter(lambda: source.read(chunk_size), b""):
+                mac.update(piece)
+            if not hmac.compare_digest(tag, mac.digest()):
+                raise ValueError("Неверный пароль сессии.")
+            source.seek(53)
+            unpacker = zlib.decompressobj()
+            plain = bytearray()
+            block = 0
+            for piece in iter(lambda: source.read(chunk_size), b""):
+                plain.extend(unpacker.decompress(self._xor_keystream(piece, enc_key, nonce, block)))
+                block += len(piece) // 32
+            plain.extend(unpacker.flush())
+        text = plain.decode("utf-8")
+        del plain
+        payload = json.loads(text)
+        del text
+        self._remember_vault(low, enc_key, payload)
+        return payload
 
     def write_legacy_quarantine(self, sid, payload):
         low = str(sid).lower()
@@ -1226,6 +1314,8 @@ class SessionMeta:
 
     def clear_vault(self, sid):
         low = str(sid).lower()
+        with self._vault_lock:
+            self._vault_cache.pop(low, None)
         for ext in (".vault", ".legacy"):
             p = self.vault_dir / f"{low}{ext}"
             if p.exists():
@@ -1548,6 +1638,7 @@ def command(binary, sid, resume, model, mode, effort="default", *, transcript=No
 
 
 IDLE_CLAUDE_SECONDS = 15 * 60
+VAULT_SYNC_SECONDS = 5 * 60
 
 
 def credential_stamp():
@@ -1606,11 +1697,7 @@ class Run:
             self.desktop_enabled=True
             try:context=json.loads(self.desktop_context or "{}")
             except ValueError:context={}
-            local=bool(context.get("local",True))
-            tests=context.get("tests","off") if context.get("tests") in ("auto","ask") else "off"
-            tools=(("download_file","run_local_command") if local else ())+(("minecraft_test",) if tests!="off" else ())
-            config = owner.desktop.config(sid,tools,phone=True) if context.get("phone") else owner.desktop.config(sid,tools)
-            servers.update(json.loads(config)["mcpServers"])
+            servers.update(owner.desktop.config_for_context(sid, context))
             env["MCP_TOOL_TIMEOUT"]="2000000"
         if servers:
             args += ["--mcp-config", json.dumps({"mcpServers": servers})]
@@ -1953,6 +2040,7 @@ class Bridge:
         self._local_unlocked = set()
         self._local_unlocked_keys = {}
         self._active_vault_keys = {}
+        self._vault_synced = {}
         self.host_ref = None
         self.catalog = None
         self.catalog_probe = False
@@ -2030,7 +2118,7 @@ class Bridge:
                 if data.get("type") == "result" and isinstance(sid, str):
                     with self.run_lock:
                         if self.runs.get(sid) is run:
-                            self._sync_materialized_vault(sid, keep_file=bool(getattr(run, "busy", False)))
+                            self._sync_materialized_vault(sid, keep_file=True, throttle=True)
         self._raw_send(event)
 
     def _caller_unlocked(self, explicit_client=None):
@@ -2206,18 +2294,23 @@ class Bridge:
             self.meta.clear_vault(sid)
         return payload
 
-    def _sync_materialized_vault(self, sid, keep_file=False):
+    def _sync_materialized_vault(self, sid, keep_file=False, throttle=False):
         if not self.meta.is_locked(sid):
+            return
+        low = sid.lower()
+        # While the conversation is open the transcript stays on disk; re-encrypting a large
+        # session after every answer kept the host busy and tripled its memory.
+        if throttle and time.monotonic() - self._vault_synced.get(low, -1e9) < VAULT_SYNC_SECONDS:
             return
         keys = self._find_unlocked_keys(sid)
         if keys is None:
             return
-        try:
-            prev = self.meta.open_vault(sid, keys[0], keys[1]) or {}
-        except Exception:
-            prev = {}
         found = self.transcripts.find(sid)
         if found is not None and found.is_file():
+            try:
+                prev = self.meta.vault_summary(sid, keys[0], keys[1]) or {}
+            except Exception:
+                prev = {}
             info = self.transcripts.metadata(found)
             try:
                 rel = str(found.relative_to(self.transcripts.root))
@@ -2235,6 +2328,8 @@ class Bridge:
                 "native_id": info.get("native_id", sid),
             })
             self.meta.seal_vault(sid, keys[0], keys[1], prev)
+            del prev
+            self._vault_synced[low] = time.monotonic()
             self.meta.update_lock_stub(sid, {
                 "cwd": info["cwd"],
                 "modified": info["modified"],
@@ -2313,7 +2408,7 @@ class Bridge:
         out = {}
         for low, keys in list((keys_map or {}).items()):
             try:
-                payload = self.meta.open_vault(low, keys[0], keys[1])
+                payload = self.meta.vault_summary(low, keys[0], keys[1])
                 if payload:
                     out[low] = {
                         "auto_title": payload.get("auto_title", ""),
@@ -2969,7 +3064,13 @@ class Bridge:
                         job = desktop.phone_history.get(req.get("id"), {})
                         if job.get("sid") == sid and job.get("stage") in ("approval","running"):
                             desktop.cancel_phone(sid, req["id"])
-                self.send(desktop.phone_state(sid))
+                state = desktop.phone_state(sid)
+                host = getattr(self, "host_ref", None)
+                if host:
+                    with host.lock:
+                        state["window_online"] = any(c.alive and getattr(c, "desktop_tools", None)
+                                                     and not self.is_locked_for_caller(sid, c) for c in host.clients)
+                self.send(state)
                 return
             if op == "auth_start":
                 owner=getattr(CLIENT,'value',None)
@@ -3297,12 +3398,16 @@ class Bridge:
                         self.cluster=namespace["RelayCluster"](self.send)
                         self.cluster_instructions=namespace["LEADER_INSTRUCTIONS"]
                     self.agent_role = agent_role
-                    desktop_enabled=bool(req.get("desktop_enabled",False))
+                    desktop_enabled = bool(req.get("desktop_enabled"))
+                    context = dict(req.get("desktop_context") or {}) if desktop_enabled else {"local":False}
+                    host = getattr(self, "host_ref", None)
+                    context["android_appearance"] = bool(host and host.appearance_clients(sid))
+                    desktop_enabled = desktop_enabled or context["android_appearance"]
                     if desktop_enabled:
                         self.desktop_adapter()
                     self.desktop_requested=desktop_enabled
                     self.actor=str(req.get("actor") or "")[:80]
-                    self.desktop_context=json.dumps(req.get("desktop_context",{}),ensure_ascii=False)[:5000] if desktop_enabled else ""
+                    self.desktop_context=json.dumps(context,ensure_ascii=False)[:5000] if desktop_enabled else ""
                     run = self.runs.get(sid)
                     cwd = run.cwd if run else req.get("cwd")
                     if run and run.busy and not run.closed and getattr(run,'backend','claude')!=backend:
@@ -3339,6 +3444,7 @@ class Bridge:
                             idle = next((key for key, value in self.runs.items() if not value.busy), None)
                             if idle:
                                 self.runs.pop(idle).close()
+                                self._sync_materialized_vault(idle, keep_file=False)
                             else:
                                 raise ValueError("Уже работают 24 разговора. Дождись завершения одного из них.")
                         existing = self.transcripts.find(sid)
@@ -3678,6 +3784,7 @@ class Host:
     def __init__(self, bridge_factory=None):
         self.clients = []
         self.lock = threading.Lock()
+        self.desktop_routes = {}  # request id -> connected desktop handling a phone request
         self.owners = {}  # sid -> the app that sent its last prompt (it serves the PC tools)
         self.quiet_since = time.time()
         self.retiring = False
@@ -3712,6 +3819,11 @@ class Host:
     def peer_for(self, sid):
         return self.bridge.peer_running.get(sid)
 
+    def appearance_clients(self, sid):
+        with self.lock:
+            candidates = [c for c in self.clients if c.alive and getattr(c, "appearance_sid", None) == sid]
+        return [c for c in candidates if not self.bridge.is_locked_for_caller(sid, c)]
+
     def route(self, event):
         kind = event.get("type")
         with self.lock:
@@ -3720,8 +3832,42 @@ class Host:
         folder_grant = self.bridge.meta.session_folder_grant(sid) if isinstance(sid, str) else None
         if folder_grant:
             clients = [c for c in clients if getattr(c, "peer", False) or folder_grant in c.unlocked]
+        ident = event.get("id")
+        if kind in ("desktop_chunk", "desktop_end", "desktop_cancel"):
+            with self.lock:
+                target = self.desktop_routes.pop(ident, None) if kind == "desktop_cancel" else self.desktop_routes.get(ident)
+            if target is not None:
+                if target.alive:
+                    target.send(event)
+                return
         if kind in OWNED:
             owner = self.owners.get(event.get("sid"))
+            if kind == "desktop_request" and event.get("tool") == "android_appearance":
+                devices = self.appearance_clients(sid)
+                if len(devices) == 1:
+                    device = devices[0]
+                    with self.lock:
+                        if device.alive and device.appearance_sid == sid:
+                            self.desktop_routes[ident] = device
+                        else:
+                            device = None
+                    if device is not None:
+                        device.send(event)
+                        return
+                self.bridge.desktop.result(ident, {"ok":False,"message":"Включи доступ к оформлению ровно на одном телефоне в этой сессии."})
+                return
+            if kind == "desktop_request" and event.get("phone_window") is True:
+                candidates = [c for c in clients if event.get("tool") in getattr(c, "desktop_tools", ())
+                              and not self.bridge.is_locked_for_caller(sid, c)]
+                with self.lock:
+                    if len(candidates) == 1 and candidates[0].alive:
+                        self.desktop_routes[ident] = candidates[0]
+                        candidates[0].send(event)
+                        return
+                message = ("Открой Relay на ПК и разреши тесты или выбери рабочую папку."
+                           if not candidates else "Подключено несколько ПК. Выбери ПК через сопряжение телефона.")
+                self.bridge.desktop.result(ident, {"ok": False, "message": message})
+                return
             if owner in clients:
                 owner.send(event)
             elif kind == "desktop_request" and self.bridge.desktop:
@@ -3787,6 +3933,21 @@ class Host:
                     continue
                 if not isinstance(req, dict):
                     continue
+                if req.get("op") == "android_appearance_access":
+                    sid = req.get("sid")
+                    try:
+                        sid = valid_id(sid)
+                    except (ValueError, TypeError):
+                        continue
+                    allowed = req.get("enabled") is True and not self.bridge.is_locked_for_caller(sid, client)
+                    with self.lock:
+                        if allowed or getattr(client, "appearance_sid", None) == sid:
+                            client.appearance_sid = sid if allowed else None
+                    continue
+                if req.get("op") == "desktop_available":
+                    client.desktop_tools = {name for name in ("run_local_command", "minecraft_test")
+                                            if req.get(name) is True}
+                    continue
                 if req.get("op") == "_peer":
                     # Peer subscribers receive events but only attached apps and active runs keep a retiring host alive.
                     client.peer = True
@@ -3826,6 +3987,11 @@ class Host:
                 if req.get("op") == "prompt" and isinstance(req.get("sid"), str):
                     if not self.bridge.is_locked_for_caller(req["sid"], client):
                         self.owners[req["sid"]] = client
+                if req.get("op") in ("desktop_upload", "desktop_upload_end", "desktop_download", "desktop_result"):
+                    with self.lock:
+                        target = self.desktop_routes.get(req.get("id"))
+                    if target is not None and target is not client:
+                        continue
                 if req.get("op") in ("desktop_upload", "desktop_upload_end", "desktop_result"):
                     self.bridge.dispatch(req)
                 else:
@@ -3836,9 +4002,15 @@ class Host:
             client.close()
             if getattr(self.bridge,'auth',None):self.bridge.auth.cancel_owner(client)
             with self.lock:
+                abandoned = [ident for ident, target in self.desktop_routes.items() if target is client]
+                for ident in abandoned:
+                    self.desktop_routes.pop(ident)
                 self.clients = [c for c in self.clients if c is not client]
                 if not self.clients:
                     self.quiet_since = time.time()
+
+            for ident in abandoned:
+                self.bridge.desktop.result(ident, {"ok": False, "message": "ПК отключился во время теста."})
 
     def dispatch(self, client, req):
         CLIENT.value = client
@@ -3919,7 +4091,11 @@ def connect(path):
 
 def ensure_host(source):
     """The host of exactly this helper version, started detached if it is not running yet."""
-    digest = hashlib.sha256(source).hexdigest()[:16]
+    # The model preference is per profile. A phone and PC running identical code
+    # must share the same host even if their default agents differ.
+    identity = re.sub(rb'(?m)^API_DEFAULT = (?:True|False)\nDEFAULT_BACKEND = "(?:claude|codex|agy|api)"\n',
+                      b'', source, count=1)
+    digest = hashlib.sha256(identity).hexdigest()[:16]
     base = host_dir()
     path = base / (digest + ".sock")
     conn = connect(path)

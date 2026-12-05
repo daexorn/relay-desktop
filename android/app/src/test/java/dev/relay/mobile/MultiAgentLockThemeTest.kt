@@ -27,13 +27,13 @@ class MultiAgentLockThemeTest {
     }
 
     @Test fun allTwentyFourThemesSyncWithDesktopSpecs() {
-        assertEquals(44, THEMES.size)
+        assertEquals(45, THEMES.size)
         val dark = THEMES.filter { !it.light }
         val light = THEMES.filter { it.light }
-        assertEquals(32, dark.size)
+        assertEquals(33, dark.size)
         assertEquals(12, light.size)
         val expectedIds = listOf(
-            "graphite", "midnight", "obsidian", "tokyo", "catppuccin", "gruvbox",
+            "graphite", "midnight", "noctalia", "obsidian", "tokyo", "catppuccin", "gruvbox",
             "kanagawa", "everforest", "cyber", "aurora", "forest", "plum",
             "ember", "ocean", "nord", "rose", "dracula", "oled",
             "monokai", "ayu", "synthwave", "cobalt", "matrix", "vesper",

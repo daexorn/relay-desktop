@@ -24,6 +24,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -65,18 +76,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -114,7 +113,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -137,6 +135,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -257,320 +256,33 @@ fun RelayApp(vm: RelayViewModel) {
 enum class Glyph {
     RelayMark, Lock, Unlock, ShieldLock, Pin, Folder, FolderOpen,
     Paperclip, Image, Terminal, Spark, Download, Server, Key, Check,
-    Orbit, Pulse, Bolt, Layers, Radar
+    Orbit, Pulse, Bolt, Layers
 }
 
 @Composable
 fun VectorGlyph(glyph: Glyph, tint: Color = LocalPalette.current.muted, size: Dp = 19.dp, modifier: Modifier = Modifier) {
-    Canvas(modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val sw = (w * 0.107f).coerceAtLeast(1.6.dp.toPx())
-        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (glyph) {
-            Glyph.RelayMark -> {
-                val r = w * 0.12f
-                val top = Offset(w * 0.5f, h * 0.18f)
-                val left = Offset(w * 0.2f, h * 0.72f)
-                val right = Offset(w * 0.8f, h * 0.72f)
-                drawLine(tint.copy(alpha = 0.75f), top, left, sw)
-                drawLine(tint.copy(alpha = 0.75f), top, right, sw)
-                drawLine(tint.copy(alpha = 0.75f), left, right, sw)
-                drawCircle(tint, r, top)
-                drawCircle(tint, r, left)
-                drawCircle(tint, r, right)
-            }
-            Glyph.Orbit -> {
-                val c = Offset(w * 0.5f, h * 0.5f)
-                drawCircle(tint.copy(alpha = 0.18f), w * 0.38f, c)
-                drawArc(
-                    color = tint,
-                    startAngle = -35f,
-                    sweepAngle = 215f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.12f, h * 0.12f),
-                    size = Size(w * 0.76f, h * 0.76f),
-                    style = stroke,
-                )
-                drawArc(
-                    color = tint.copy(alpha = 0.65f),
-                    startAngle = 155f,
-                    sweepAngle = 115f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.24f, h * 0.24f),
-                    size = Size(w * 0.52f, h * 0.52f),
-                    style = stroke,
-                )
-                drawCircle(tint, w * 0.13f, c)
-                drawCircle(tint, w * 0.09f, Offset(w * 0.80f, h * 0.26f))
-            }
-            Glyph.Pulse -> {
-                val bars = floatArrayOf(0.32f, 0.72f, 1.0f, 0.58f, 0.36f)
-                val step = w * 0.16f
-                val startX = w * 0.18f
-                for (i in bars.indices) {
-                    val x = startX + i * step
-                    val half = h * 0.38f * bars[i]
-                    drawLine(
-                        color = if (i == 2) tint else tint.copy(alpha = 0.82f),
-                        start = Offset(x, h * 0.5f - half),
-                        end = Offset(x, h * 0.5f + half),
-                        strokeWidth = sw * 1.05f,
-                        cap = StrokeCap.Round,
-                    )
-                }
-            }
-            Glyph.Bolt -> {
-                val bolt = Path().apply {
-                    moveTo(w * 0.56f, h * 0.10f)
-                    lineTo(w * 0.22f, h * 0.54f)
-                    lineTo(w * 0.48f, h * 0.54f)
-                    lineTo(w * 0.42f, h * 0.90f)
-                    lineTo(w * 0.78f, h * 0.44f)
-                    lineTo(w * 0.52f, h * 0.44f)
-                    close()
-                }
-                drawPath(bolt, tint.copy(alpha = 0.18f))
-                drawPath(bolt, tint, style = stroke)
-            }
-            Glyph.Layers -> {
-                val topPlane = Path().apply {
-                    moveTo(w * 0.50f, h * 0.14f)
-                    lineTo(w * 0.86f, h * 0.33f)
-                    lineTo(w * 0.50f, h * 0.52f)
-                    lineTo(w * 0.14f, h * 0.33f)
-                    close()
-                }
-                val midPlane = Path().apply {
-                    moveTo(w * 0.16f, h * 0.51f)
-                    lineTo(w * 0.50f, h * 0.69f)
-                    lineTo(w * 0.84f, h * 0.51f)
-                }
-                val botPlane = Path().apply {
-                    moveTo(w * 0.16f, h * 0.68f)
-                    lineTo(w * 0.50f, h * 0.86f)
-                    lineTo(w * 0.84f, h * 0.68f)
-                }
-                drawPath(topPlane, tint.copy(alpha = 0.16f))
-                drawPath(topPlane, tint, style = stroke)
-                drawPath(midPlane, tint.copy(alpha = 0.85f), style = stroke)
-                drawPath(botPlane, tint.copy(alpha = 0.65f), style = stroke)
-            }
-            Glyph.Radar -> {
-                val c = Offset(w * 0.5f, h * 0.5f)
-                drawArc(
-                    color = tint.copy(alpha = 0.20f),
-                    startAngle = -65f,
-                    sweepAngle = 65f,
-                    useCenter = true,
-                    topLeft = Offset(w * 0.12f, h * 0.12f),
-                    size = Size(w * 0.76f, h * 0.76f),
-                )
-                drawCircle(tint, w * 0.38f, c, style = stroke)
-                drawCircle(tint.copy(alpha = 0.52f), w * 0.21f, c, style = Stroke(width = sw * 0.8f))
-                drawLine(tint, c, Offset(w * 0.77f, h * 0.23f), sw, StrokeCap.Round)
-                drawCircle(tint, w * 0.085f, c)
-                drawCircle(tint, w * 0.09f, Offset(w * 0.69f, h * 0.31f))
-            }
-            Glyph.Lock -> {
-                val archW = w * 0.44f
-                val archLeft = (w - archW) / 2f
-                drawArc(
-                    color = tint,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = Offset(archLeft, h * 0.14f),
-                    size = Size(archW, h * 0.42f),
-                    style = stroke,
-                )
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(w * 0.20f, h * 0.44f),
-                    size = Size(w * 0.60f, h * 0.44f),
-                    cornerRadius = CornerRadius(w * 0.12f),
-                    style = stroke,
-                )
-                drawCircle(tint, sw * 0.9f, Offset(w * 0.5f, h * 0.65f))
-            }
-            Glyph.Unlock -> {
-                val archW = w * 0.44f
-                drawArc(
-                    color = tint,
-                    startAngle = 180f,
-                    sweepAngle = 145f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.34f, h * 0.12f),
-                    size = Size(archW, h * 0.42f),
-                    style = stroke,
-                )
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(w * 0.20f, h * 0.45f),
-                    size = Size(w * 0.60f, h * 0.43f),
-                    cornerRadius = CornerRadius(w * 0.12f),
-                    style = stroke,
-                )
-            }
-            Glyph.ShieldLock -> {
-                val shield = Path().apply {
-                    moveTo(w * 0.5f, h * 0.10f)
-                    lineTo(w * 0.84f, h * 0.24f)
-                    lineTo(w * 0.84f, h * 0.52f)
-                    cubicTo(w * 0.84f, h * 0.74f, w * 0.66f, h * 0.86f, w * 0.5f, h * 0.92f)
-                    cubicTo(w * 0.34f, h * 0.86f, w * 0.16f, h * 0.74f, w * 0.16f, h * 0.52f)
-                    lineTo(w * 0.16f, h * 0.24f)
-                    close()
-                }
-                drawPath(shield, tint.copy(alpha = 0.14f))
-                drawPath(shield, tint, style = stroke)
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(w * 0.36f, h * 0.47f),
-                    size = Size(w * 0.28f, h * 0.23f),
-                    cornerRadius = CornerRadius(w * 0.06f),
-                    style = stroke,
-                )
-                drawArc(
-                    color = tint,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.41f, h * 0.35f),
-                    size = Size(w * 0.18f, h * 0.20f),
-                    style = stroke,
-                )
-            }
-            Glyph.Pin -> {
-                val path = Path().apply {
-                    moveTo(w * 0.35f, h * 0.18f)
-                    lineTo(w * 0.65f, h * 0.18f)
-                    lineTo(w * 0.62f, h * 0.46f)
-                    lineTo(w * 0.74f, h * 0.58f)
-                    lineTo(w * 0.26f, h * 0.58f)
-                    lineTo(w * 0.38f, h * 0.46f)
-                    close()
-                }
-                drawPath(path, tint, style = stroke)
-                drawLine(tint, Offset(w * 0.5f, h * 0.58f), Offset(w * 0.5f, h * 0.86f), sw, StrokeCap.Round)
-            }
-            Glyph.Folder -> {
-                val path = Path().apply {
-                    moveTo(w * 0.12f, h * 0.26f)
-                    lineTo(w * 0.40f, h * 0.26f)
-                    lineTo(w * 0.48f, h * 0.36f)
-                    lineTo(w * 0.88f, h * 0.36f)
-                    lineTo(w * 0.88f, h * 0.78f)
-                    lineTo(w * 0.12f, h * 0.78f)
-                    close()
-                }
-                drawPath(path, tint.copy(alpha = 0.14f))
-                drawPath(path, tint, style = stroke)
-            }
-            Glyph.FolderOpen -> {
-                val back = Path().apply {
-                    moveTo(w * 0.12f, h * 0.24f)
-                    lineTo(w * 0.38f, h * 0.24f)
-                    lineTo(w * 0.46f, h * 0.34f)
-                    lineTo(w * 0.84f, h * 0.34f)
-                    lineTo(w * 0.84f, h * 0.48f)
-                    lineTo(w * 0.12f, h * 0.76f)
-                    close()
-                }
-                val flap = Path().apply {
-                    moveTo(w * 0.12f, h * 0.78f)
-                    lineTo(w * 0.24f, h * 0.48f)
-                    lineTo(w * 0.92f, h * 0.48f)
-                    lineTo(w * 0.80f, h * 0.78f)
-                    close()
-                }
-                drawPath(back, tint, style = stroke)
-                drawPath(flap, tint.copy(alpha = 0.18f))
-                drawPath(flap, tint, style = stroke)
-            }
-            Glyph.Paperclip -> {
-                val p = Path().apply {
-                    moveTo(w * 0.68f, h * 0.34f)
-                    lineTo(w * 0.38f, h * 0.64f)
-                    cubicTo(w * 0.28f, h * 0.74f, w * 0.44f, h * 0.88f, w * 0.56f, h * 0.76f)
-                    lineTo(w * 0.82f, h * 0.50f)
-                    cubicTo(w * 0.94f, h * 0.36f, w * 0.70f, h * 0.14f, w * 0.54f, h * 0.28f)
-                    lineTo(w * 0.22f, h * 0.60f)
-                }
-                drawPath(p, tint, style = stroke)
-            }
-            Glyph.Image -> {
-                drawRoundRect(tint, Offset(w * 0.14f, h * 0.18f), Size(w * 0.72f, h * 0.64f), CornerRadius(w * 0.12f), style = stroke)
-                drawCircle(tint, w * 0.07f, Offset(w * 0.36f, h * 0.38f))
-                val mtn = Path().apply {
-                    moveTo(w * 0.20f, h * 0.74f)
-                    lineTo(w * 0.44f, h * 0.52f)
-                    lineTo(w * 0.58f, h * 0.65f)
-                    lineTo(w * 0.70f, h * 0.54f)
-                    lineTo(w * 0.82f, h * 0.74f)
-                }
-                drawPath(mtn, tint, style = stroke)
-            }
-            Glyph.Terminal -> {
-                drawRoundRect(tint, Offset(w * 0.12f, h * 0.18f), Size(w * 0.76f, h * 0.64f), CornerRadius(w * 0.14f), style = stroke)
-                val chevron = Path().apply {
-                    moveTo(w * 0.28f, h * 0.38f)
-                    lineTo(w * 0.42f, h * 0.50f)
-                    lineTo(w * 0.28f, h * 0.62f)
-                }
-                drawPath(chevron, tint, style = stroke)
-                drawLine(tint, Offset(w * 0.50f, h * 0.62f), Offset(w * 0.70f, h * 0.62f), sw, StrokeCap.Round)
-            }
-            Glyph.Spark -> {
-                val star = Path().apply {
-                    moveTo(w * 0.5f, h * 0.10f)
-                    quadraticTo(w * 0.54f, h * 0.46f, w * 0.90f, h * 0.5f)
-                    quadraticTo(w * 0.54f, h * 0.54f, w * 0.5f, h * 0.90f)
-                    quadraticTo(w * 0.46f, h * 0.54f, w * 0.10f, h * 0.5f)
-                    quadraticTo(w * 0.46f, h * 0.46f, w * 0.5f, h * 0.10f)
-                    close()
-                }
-                drawPath(star, tint.copy(alpha = 0.2f))
-                drawPath(star, tint, style = stroke)
-            }
-            Glyph.Download -> {
-                drawLine(tint, Offset(w * 0.5f, h * 0.16f), Offset(w * 0.5f, h * 0.64f), sw, StrokeCap.Round)
-                val arrow = Path().apply {
-                    moveTo(w * 0.30f, h * 0.46f)
-                    lineTo(w * 0.5f, h * 0.66f)
-                    lineTo(w * 0.70f, h * 0.46f)
-                }
-                drawPath(arrow, tint, style = stroke)
-                val tray = Path().apply {
-                    moveTo(w * 0.18f, h * 0.66f)
-                    lineTo(w * 0.18f, h * 0.82f)
-                    lineTo(w * 0.82f, h * 0.82f)
-                    lineTo(w * 0.82f, h * 0.66f)
-                }
-                drawPath(tray, tint, style = stroke)
-            }
-            Glyph.Server -> {
-                drawRoundRect(tint, Offset(w * 0.14f, h * 0.18f), Size(w * 0.72f, h * 0.27f), CornerRadius(w * 0.08f), style = stroke)
-                drawRoundRect(tint, Offset(w * 0.14f, h * 0.55f), Size(w * 0.72f, h * 0.27f), CornerRadius(w * 0.08f), style = stroke)
-                drawCircle(tint, sw * 0.9f, Offset(w * 0.28f, h * 0.315f))
-                drawCircle(tint, sw * 0.9f, Offset(w * 0.28f, h * 0.685f))
-            }
-            Glyph.Key -> {
-                drawCircle(tint, w * 0.18f, Offset(w * 0.34f, h * 0.5f), style = stroke)
-                drawLine(tint, Offset(w * 0.52f, h * 0.5f), Offset(w * 0.86f, h * 0.5f), sw, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.72f, h * 0.5f), Offset(w * 0.72f, h * 0.68f), sw, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.84f, h * 0.5f), Offset(w * 0.84f, h * 0.64f), sw, StrokeCap.Round)
-            }
-            Glyph.Check -> {
-                val p = Path().apply {
-                    moveTo(w * 0.20f, h * 0.52f)
-                    lineTo(w * 0.42f, h * 0.74f)
-                    lineTo(w * 0.82f, h * 0.28f)
-                }
-                drawPath(p, tint, style = stroke)
-            }
-        }
+    val resource = when (glyph) {
+        Glyph.RelayMark -> R.drawable.relay_relaymark
+        Glyph.Lock -> R.drawable.relay_lock
+        Glyph.Unlock -> R.drawable.relay_unlock
+        Glyph.ShieldLock -> R.drawable.relay_shieldlock
+        Glyph.Pin -> R.drawable.relay_pin
+        Glyph.Folder -> R.drawable.relay_folder
+        Glyph.FolderOpen -> R.drawable.relay_folderopen
+        Glyph.Paperclip -> R.drawable.relay_paperclip
+        Glyph.Image -> R.drawable.relay_image
+        Glyph.Terminal -> R.drawable.relay_terminal
+        Glyph.Spark -> R.drawable.relay_spark
+        Glyph.Download -> R.drawable.relay_download
+        Glyph.Server -> R.drawable.relay_server
+        Glyph.Key -> R.drawable.relay_key
+        Glyph.Check -> R.drawable.relay_check
+        Glyph.Orbit -> R.drawable.relay_orbit
+        Glyph.Pulse -> R.drawable.relay_pulse
+        Glyph.Bolt -> R.drawable.relay_bolt
+        Glyph.Layers -> R.drawable.relay_layers
     }
+    Icon(androidx.compose.ui.res.painterResource(resource), null, modifier.size(size), tint)
 }
 
 /** Top horizon removed per user request (zero horizontal gradient bands at top). */
@@ -752,12 +464,12 @@ fun Label(
 )
 
 @Composable
-fun IconButton(icon: ImageVector, hint: String, tint: Color = LocalPalette.current.muted, onClick: () -> Unit) {
+fun IconButton(@androidx.annotation.DrawableRes icon: Int, hint: String, tint: Color = LocalPalette.current.muted, onClick: () -> Unit) {
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = hint, tint = tint, modifier = Modifier.size(23.dp))
+        Icon(androidx.compose.ui.res.painterResource(icon), contentDescription = hint, tint = tint, modifier = Modifier.size(23.dp))
     }
 }
 
@@ -908,7 +620,7 @@ fun TopBar(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (onBack != null) IconButton(Icons.AutoMirrored.Filled.ArrowBack, "Назад", p.muted, onBack)
+            if (onBack != null) IconButton(R.drawable.relay_back, "Назад", p.muted, onBack)
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                 Text(title, fontSize = if (inlineActions) 20.sp else 26.sp,
                     letterSpacing = (-0.6).sp, fontWeight = FontWeight.SemiBold,
@@ -1106,7 +818,7 @@ fun ServersScreen(vm: RelayViewModel) {
 
         Column(Modifier.fillMaxSize()) {
             TopBar("Серверы", "Relay · SSH") {
-                IconButton(Icons.Default.Settings, "Настройки") { vm.screen = Screen.Settings }
+                IconButton(R.drawable.relay_settings, "Настройки") { vm.screen = Screen.Settings }
             }
             LazyColumn(
                 Modifier.weight(1f),
@@ -1178,7 +890,7 @@ fun ServersScreen(vm: RelayViewModel) {
                                     )
                                 }
                                 if (online) StatusDot(Link.Online)
-                                IconButton(Icons.Default.MoreVert, "Изменить") { editing = s }
+                                IconButton(R.drawable.relay_more, "Изменить") { editing = s }
                             }
                             Spacer(Modifier.height(10.dp))
                             Row(
@@ -1481,13 +1193,27 @@ fun SessionsScreen(vm: RelayViewModel) {
     var naming by remember { mutableStateOf<Pair<Folder?, Session?>?>(null) }
     var locking by remember { mutableStateOf<Session?>(null) }
     var agentsSheet by remember { mutableStateOf(false) }
-    var radarSheet by remember { mutableStateOf(false) }
 
-    BackHandler { if (vm.demo) vm.leaveDemo() else vm.screen = Screen.Servers }
-
-    val activeSessions = vm.sessions.filter { s ->
-        s.running || s.id in vm.running || vm.chats[s.id]?.let { it.version >= 0 && it.transcript.busy } == true
+    var selecting by remember(server?.id) { mutableStateOf(false) }
+    var selectedIds by remember(server?.id) { mutableStateOf(emptySet<String>()) }
+    var confirmBatch by remember(server?.id) { mutableStateOf(false) }
+    fun eligible(s: Session) = !s.locked && !s.running && s.id !in vm.running && vm.chats[s.id]?.transcript?.busy != true
+    val targets = vm.sessions.filter { it.id in selectedIds && eligible(it) }
+    fun toggle(s: Session) {
+        if (eligible(s)) selectedIds = if (s.id in selectedIds) selectedIds - s.id else selectedIds + s.id
     }
+    fun finishSelection() { selecting = false; confirmBatch = false; selectedIds = emptySet() }
+    if (confirmBatch) Sheet({ confirmBatch = false }) {
+        Label("Удалить выбранные сессии (${targets.size})?", 18.sp, p.text, FontWeight.SemiBold)
+        Label("История выбранных разговоров будет удалена с сервера.", 14.sp, p.muted)
+        PrimaryButton("Удалить", enabled = targets.isNotEmpty() && vm.link == Link.Online && !vm.demo) {
+            targets.forEach(vm::delete)
+            finishSelection()
+        }
+        GhostButton("Отмена") { confirmBatch = false }
+    }
+    BackHandler { if (selecting) finishSelection() else if (vm.demo) vm.leaveDemo() else vm.screen = Screen.Servers }
+
     var showLimits by rememberSaveable(vm.current?.id) { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     if (showLimits) LimitsSheet(vm) { showLimits = false }
@@ -1506,10 +1232,11 @@ fun SessionsScreen(vm: RelayViewModel) {
                 link = vm.link,
                 onBack = { if (vm.demo) vm.leaveDemo() else vm.screen = Screen.Servers },
             ) {
-                IconButton(Icons.Default.Search, "Поиск") { searching = !searching; if (!searching) query = "" }
+                IconButton(R.drawable.relay_search, "Поиск") { searching = !searching; if (!searching) query = "" }
                 Box {
-                    IconButton(Icons.Default.MoreVert, "Действия сервера") { more = true }
+                    IconButton(R.drawable.relay_more, "Действия сервера") { more = true }
                     DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                        DropdownMenuItem({ Label("Выбрать сессии") }, { more = false; selecting = true })
                         DropdownMenuItem({ Label("Агенты") }, { more = false; agentsSheet = true }, enabled = vm.link == Link.Online)
                         DropdownMenuItem({ Label("Обновить") }, { more = false; vm.refresh() })
                         DropdownMenuItem({ Label("Настройки") }, { more = false; vm.screen = Screen.Settings })
@@ -1532,7 +1259,7 @@ fun SessionsScreen(vm: RelayViewModel) {
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                item(key = "overview") { ServerOverview(vm, activeSessions.size, { showLimits = true }, { radarSheet = true }) }
+                item(key = "overview") { ServerOverview(vm) { showLimits = true } }
                 if (vm.notice.isNotEmpty()) item(key = "session-notice") { Notice(vm.notice) { vm.notice = "" } }
                 if (vm.link == Link.Off && server != null) item(key = "reconnect") {
                     Box(Modifier.padding(14.dp)) {
@@ -1544,7 +1271,7 @@ fun SessionsScreen(vm: RelayViewModel) {
                 if (pinned.isNotEmpty()) {
                     item(key = "h-pinned") { Heading(Glyph.Pin, "Закреплённые", pinned.size) }
                     items(pinned, key = { "p" + it.id }) { s ->
-                        SessionRow(vm, s, { renaming = s }, { moving = s }, { locking = s }, Modifier.animateItem())
+                        SessionRow(vm, s, { renaming = s }, { moving = s }, { locking = s }, Modifier.animateItem(), selecting, s.id in selectedIds, eligible(s), { toggle(s) })
                     }
                 }
                 for (folder in vm.folders) {
@@ -1564,7 +1291,7 @@ fun SessionsScreen(vm: RelayViewModel) {
                             }
                         }
                         items(inside, key = { "s" + it.id }) { s ->
-                            SessionRow(vm, s, { renaming = s }, { moving = s }, { locking = s }, Modifier.animateItem())
+                            SessionRow(vm, s, { renaming = s }, { moving = s }, { locking = s }, Modifier.animateItem(), selecting, s.id in selectedIds, eligible(s), { toggle(s) })
                         }
                     }
                 }
@@ -1576,7 +1303,7 @@ fun SessionsScreen(vm: RelayViewModel) {
                         item(key = "d-$heading") { Heading(null, heading, 0) }
                     }
                     item(key = "l" + s.id) {
-                        SessionRow(vm, s, { renaming = s }, { moving = s }, { locking = s }, Modifier.animateItem())
+                        SessionRow(vm, s, { renaming = s }, { moving = s }, { locking = s }, Modifier.animateItem(), selecting, s.id in selectedIds, eligible(s), { toggle(s) })
                     }
                 }
                 if (vm.sessions.isEmpty()) {
@@ -1592,7 +1319,11 @@ fun SessionsScreen(vm: RelayViewModel) {
                 }
             }
 
-            Column(Modifier.fillMaxWidth().background(p.mix(p.rail, p.side, 0.55f))) {
+            if (selecting) Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GhostButton("Отмена") { finishSelection() }
+                PrimaryButton("Удалить (${targets.size})", targets.isNotEmpty() && vm.link == Link.Online, Modifier.weight(1f)) { confirmBatch = true }
+            } else Column(Modifier.fillMaxWidth().background(p.mix(p.rail, p.side, 0.55f))) {
                 HorizontalDivider(thickness = 1.dp, color = p.borderSubtle)
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -1615,7 +1346,6 @@ fun SessionsScreen(vm: RelayViewModel) {
     }
 
     if (agentsSheet) AgentsSheet(vm) { agentsSheet = false }
-    if (radarSheet) AgentRadarSheet(vm) { radarSheet = false }
     renaming?.let { s ->
         val locked = s.isLockedGate()
         NameDialog(if (locked) "Имя в списке" else "Название сессии", s.title,
@@ -1806,7 +1536,7 @@ fun FolderHeading(folder: Folder, count: Int, open: Boolean, toggle: () -> Unit,
                 .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.muted, modifier = Modifier.size(18.dp).rotate(turn))
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.relay_next), null, tint = p.muted, modifier = Modifier.size(18.dp).rotate(turn))
             Spacer(Modifier.width(4.dp))
             if (folder.closed) VectorGlyph(Glyph.Lock, p.muted) else ProjectFolderIcon(folder, open)
             Spacer(Modifier.width(8.dp))
@@ -1841,13 +1571,22 @@ fun SessionRow(
     move: () -> Unit,
     lockAction: () -> Unit,
     modifier: Modifier = Modifier,
+    selecting: Boolean = false,
+    marked: Boolean = false,
+    eligible: Boolean = true,
+    toggle: () -> Unit = {},
 ) {
     val p = LocalPalette.current
     var menu by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val busy = vm.chats[s.id]?.let { it.version >= 0 && it.transcript.busy } == true || s.id in vm.running || s.running
-    val selected = vm.selected == s.id
-    val shape = RoundedCornerShape(6.dp)
+    val selected = if (selecting) marked else vm.selected == s.id
+    val shape = RoundedCornerShape(10.dp)
+    val border = when {
+        selected -> Modifier.border(1.5.dp, p.mix(p.surface, p.accent, 0.85f), shape)
+        busy && !selecting -> Modifier.border(1.dp, p.mix(p.side, p.accent, 0.48f), shape)
+        else -> Modifier
+    }
     val lockedGate = s.isLockedGate()
     val effectiveBackend = s.backend.takeIf { it in BACKENDS } ?: vm.chats[s.id]?.activeBackend() ?: vm.current?.effectiveBackend() ?: "claude"
     val engineTone = backendColor(p, effectiveBackend)
@@ -1859,8 +1598,8 @@ fun SessionRow(
                 .fillMaxWidth()
                 .clip(shape)
                 .background(if (selected) p.surface else Color.Transparent)
-                .then(if (selected) Modifier.border(1.dp, p.line, shape) else Modifier)
-                .combinedClickable(onClick = { vm.open(s) }, onLongClick = { menu = true })
+                .then(border)
+                .combinedClickable(enabled = !selecting || eligible, onClick = { if (selecting) toggle() else vm.open(s) }, onLongClick = { if (selecting) toggle() else menu = true })
                 .padding(start = 8.dp, top = 7.dp, bottom = 7.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1898,7 +1637,7 @@ fun SessionRow(
                 NeuralWaveform(engineTone, active = true, width = 20.dp, height = 12.dp)
                 Spacer(Modifier.width(4.dp))
             }
-            IconButton(Icons.Default.MoreVert, "Меню") { menu = true }
+            if (selecting) androidx.compose.material3.Checkbox(marked, null, enabled = eligible) else IconButton(R.drawable.relay_more, "Меню") { menu = true }
         }
 
         DropdownMenu(menu, { menu = false }, Modifier.background(p.elevated)) {
@@ -1987,7 +1726,6 @@ fun ChatScreen(vm: RelayViewModel) {
     var showLimits by rememberSaveable(vm.current?.id) { mutableStateOf(false) }
     if (showLimits) LimitsSheet(vm) { showLimits = false }
     var agentsSheet by remember { mutableStateOf(false) }
-    var radarSheet by remember { mutableStateOf(false) }
 
     val version = chat.version
     val items = remember(version, chat.sid) { timeline(chat.transcript.messages) }
@@ -2001,9 +1739,25 @@ fun ChatScreen(vm: RelayViewModel) {
     val attributions = remember(version, activeBackend, busy) {
         computeAttributions(chat.transcript.messages, activeBackend, busy)
     }
+    var appearanceSheet by remember(chat.sid) { mutableStateOf(false) }
+    DisposableEffect(chat, vm.link, lockedGate) {
+        onDispose { if (chat.appearanceEnabled) vm.appearanceAccess(chat, false) }
+    }
+    if (appearanceSheet && !lockedGate) Sheet({ appearanceSheet = false }) {
+        Label("Оформление Android", 18.sp, p.text, FontWeight.SemiBold)
+        Label("Агент увидит параметры экрана и лаунчер. Обои и значки можно посмотреть перед применением. Размер текста, масштаб и системные цвета выбираются в настройках телефона.", 14.sp, p.muted)
+        PrimaryButton(if (chat.appearanceEnabled) "Отключить доступ" else "Включить для этого чата", enabled = !vm.demo && vm.link == Link.Online) {
+            vm.appearanceAccess(chat, !chat.appearanceEnabled)
+            appearanceSheet = false
+        }
+        AppearanceSettingsLinks()
+    }
+    if (!lockedGate && chat.appearanceEnabled) chat.appearanceRequest?.let { request ->
+        key(request.optString("id")) { AppearanceRequest(vm, chat, request) }
+    }
     var phoneSheet by remember(chat.sid) { mutableStateOf(false) }
     LaunchedEffect(chat.sid, lockedGate, vm.link, phoneSheet) {
-        if (!lockedGate && vm.link == Link.Online && (phoneSheet || vm.phoneKey().isNotBlank())) {
+        if (!lockedGate && vm.link == Link.Online ) {
             while (true) {
                 vm.pollPhone(chat)
                 kotlinx.coroutines.delay(if (phoneSheet) 1800L else 4000L)
@@ -2050,19 +1804,20 @@ fun ChatScreen(vm: RelayViewModel) {
                     }
                     GhostButton("Лимиты", p.text) { showLimits = true }
                     Box {
-                        IconButton(Icons.Default.MoreVert, "Действия чата") { chatMenu = true }
+                        IconButton(R.drawable.relay_more, "Действия чата") { chatMenu = true }
                         DropdownMenu(expanded = chatMenu, onDismissRequest = { chatMenu = false },
                             modifier = Modifier.background(p.elevated)) {
                             DropdownMenuItem(
                                 text = { Label("Агенты · " + backendShortLabel(activeBackend)) },
                                 leadingIcon = { PixelMascot(activeBackend, 20.dp) },
                                 onClick = { chatMenu = false; agentsSheet = true })
+                            if (!lockedGate) DropdownMenuItem(text = { Label("Оформление Android") },
+                                leadingIcon = { VectorGlyph(Glyph.Image, if (chat.appearanceEnabled) p.accent else p.muted) },
+                                onClick = { chatMenu = false; appearanceSheet = true })
                             if (!lockedGate) DropdownMenuItem(text = { Label("Тесты на ПК") },
                                 leadingIcon = { VectorGlyph(Glyph.Terminal) },
                                 onClick = { chatMenu = false; phoneSheet = true })
-                            DropdownMenuItem(text = { Label("Радар агентов") },
-                                leadingIcon = { VectorGlyph(Glyph.Radar) },
-                                onClick = { chatMenu = false; radarSheet = true })
+
                         }
                     }
                 }
@@ -2168,7 +1923,6 @@ fun ChatScreen(vm: RelayViewModel) {
                         AgentTelemetryPod(
                             backend = activeBackend,
                             telemetry = telemetry,
-                            onOpenRadar = { radarSheet = true },
                         )
                     }
                 }
@@ -2182,9 +1936,6 @@ fun ChatScreen(vm: RelayViewModel) {
     }
     if (agentsSheet) {
         AgentsSheet(vm) { agentsSheet = false }
-    }
-    if (radarSheet) {
-        AgentRadarSheet(vm) { radarSheet = false }
     }
 }
 
@@ -2547,7 +2298,7 @@ fun ActionsGroup(item: Item.Actions, running: Boolean, backend: String = "claude
                         )
                     }
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.muted, modifier = Modifier.size(20.dp).rotate(turn))
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.relay_next), null, tint = p.muted, modifier = Modifier.size(20.dp).rotate(turn))
             }
 
             if (calls.isNotEmpty()) {
@@ -2902,7 +2653,6 @@ fun StatusMark(state: Int, accentOverride: Color? = null) {
 fun AgentTelemetryPod(
     backend: String,
     telemetry: TurnTelemetry,
-    onOpenRadar: () -> Unit,
 ) {
     val p = LocalPalette.current
     val tone = backendColor(p, backend)
@@ -2916,7 +2666,6 @@ fun AgentTelemetryPod(
         if (telemetry.totalActions > 0) {
             Label("${telemetry.doneActions}/${telemetry.totalActions}", 11.sp, p.muted)
         }
-        GlyphButton(Glyph.Radar, "Радар агентов", tint = tone, onClick = onOpenRadar)
     }
 }
 
@@ -3003,9 +2752,9 @@ fun TransferCard(vm: RelayViewModel, t: Transfer) {
             }
             if (t.done) {
                 GhostButton("Открыть", p.accent) { vm.openTransfer(t) }
-                IconButton(Icons.Default.Share, "Поделиться") { vm.shareTransfer(t) }
+                IconButton(R.drawable.relay_share, "Поделиться") { vm.shareTransfer(t) }
             }
-            IconButton(Icons.Default.Close, if (t.done || t.error.isNotEmpty()) "Убрать" else "Отменить") { vm.dismiss(t) }
+            IconButton(R.drawable.relay_close, if (t.done || t.error.isNotEmpty()) "Убрать" else "Отменить") { vm.dismiss(t) }
         }
         if (t.mime.startsWith("image/")) t.uri?.let { DownloadPreview(it, t.name) }
         if (!t.done && t.error.isEmpty() && t.size > 0) {
@@ -3031,45 +2780,52 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
 
     val catalog = vm.catalogFor(activeBackend)
     val currentModel = vm.modelForChat(chat)
-    var settingsOpen by remember(chat.sid) { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable(chat.sid) { mutableStateOf(false) }
+    fun closeSettings() { settingsOpen = false }
+    var effortOpen by remember(chat.sid) { mutableStateOf(false) }
 
+    if (effortOpen && activeBackend != "agy") {
+        Sheet({ effortOpen = false }) {
+            EffortRail(chat, modelLabel(catalog, currentModel), activeBackend == "codex" && catalog.any { it.value == currentModel && it.ultra })
+        }
+    }
     if (settingsOpen) {
-        Sheet({ settingsOpen = false }) {
+        Sheet({ closeSettings() }) {
             Column {
-                Label("Настройки ответа", 18.sp, p.text, FontWeight.SemiBold)
+                Label("Response settings", 18.sp, p.text, FontWeight.SemiBold)
                 Column(Modifier.fillMaxWidth().padding(top = 12.dp)
                     .clip(RoundedCornerShape(16.dp)).background(p.side)) {
-                    SettingRow("Агент",
+                    SettingRow("Agent",
                         label = backendShortLabel(activeBackend),
                         options = listOf(
                             "claude" to "Claude Code",
                             "codex" to "Codex",
                             "agy" to "Antigravity",
                             "api" to "API",
-                            "agents" to "Установить агентов…",
-                            "settings" to "Настроить API…",
+                            "agents" to "Install agents…",
+                            "settings" to "Configure API…",
                         ),
                     ) { source ->
                         when (source) {
                             "agents" -> {
-                                settingsOpen = false
+                                closeSettings()
                                 onOpenAgents()
                             }
                             "settings" -> {
-                                settingsOpen = false
+                                closeSettings()
                                 apiSettings = true
                             }
                             else -> {
                                 vm.setBackend(chat, source)
                                 if (source == "api" && vm.current?.api?.baseUrl.isNullOrBlank()) {
-                                    settingsOpen = false
+                                    closeSettings()
                                     apiSettings = true
                                 }
                             }
                         }
                     }
 
-                    SettingRow("Модель",
+                    SettingRow("Model",
                         label = modelLabel(catalog, currentModel),
                         options = catalog.filter { explicitModel(it.value) }.map { it.value to modelLabel(catalog, it.value) },
                     ) {
@@ -3077,28 +2833,20 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
                         vm.liveChange(chat)
                     }
 
-                    SettingRow("Режим",
-                        label = when (chat.mode) { "auto" -> "Авто"; "acceptEdits" -> "Правки"; "plan" -> "План"; else -> "Подтверждение" },
-                        options = listOf("auto" to "Авто", "manual" to "С подтверждением", "acceptEdits" to "Правки файлов", "plan" to "Планирование"),
+                    SettingRow("Mode",
+                        label = when (chat.mode) { "auto" -> "Auto"; "acceptEdits" -> "Accept edits"; "plan" -> "Plan"; else -> "Ask" },
+                        options = listOf("auto" to "Auto", "manual" to "Ask", "acceptEdits" to "Accept edits", "plan" to "Plan"),
                     ) {
                         chat.mode = it
                         vm.liveChange(chat)
                     }
 
-                    if (activeBackend != "agy") {
-                        SettingRow("Усилие",
-                            label = concreteEffort(chat.effort),
-                            options = listOf("low" to "Низкая", "medium" to "Средняя", "high" to "Высокая", "xhigh" to "Очень высокая", "max" to "Максимальная") +
-                                if (catalog.any { it.value == currentModel && it.ultra }) listOf("ultra" to "Ультра") else emptyList(),
-                        ) {
-                            chat.effort = it
-                        }
-                    }
+
                 }
 
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    PrimaryButton("Готово", modifier = Modifier.fillMaxWidth()) { settingsOpen = false }
+                    PrimaryButton("Done", modifier = Modifier.fillMaxWidth()) { closeSettings() }
                 }
             }
         }
@@ -3218,7 +2966,7 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
                                 Label(f.name, 12.sp, p.text, maxLines = 1)
                                 Label(megabytes(f.bytes.size.toLong()), 11.sp, p.muted)
                             }
-                            IconButton(Icons.Default.Close, "Убрать") { vm.unpick(chat, f) }
+                            IconButton(R.drawable.relay_close, "Убрать") { vm.unpick(chat, f) }
                         }
                     }
                 }
@@ -3264,11 +3012,12 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
         }
     }
 
-    val containerShape = RoundedCornerShape(12.dp)
+    ComposerDust(bottom = false)
+    val containerShape = RoundedCornerShape(20.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 10.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 4.dp)
             .clip(containerShape)
             .background(p.surface)
             .border(1.dp, p.borderSubtle, containerShape)
@@ -3304,81 +3053,199 @@ fun Composer(vm: RelayViewModel, chat: Chat, availableHeight: androidx.compose.u
         )
 
 
-        Row(
+        FlowRow(
             Modifier.fillMaxWidth().padding(top = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Box(
-                Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(p.elevated)
-                    .border(1.dp, p.borderSubtle, CircleShape)
-                    .clickable { picker.launch("*/*") },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Default.Add, "Прикрепить файлы или фото", tint = p.text, modifier = Modifier.size(22.dp))
-            }
-
-            Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                    .semantics { contentDescription = "Настройки ответа" }
-                    .clickable { settingsOpen = true }
-                    .padding(horizontal = 7.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Label(modelLabel(catalog, currentModel), 12.sp, p.text, FontWeight.Medium,
-                    maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                Icon(Icons.Default.KeyboardArrowDown, null, tint = p.muted, modifier = Modifier.size(16.dp))
-            }
-            // The companion opens slash commands.
-            Box(
-                Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .semantics { contentDescription = "Команды" }
-                    .clickable {
-                        if (chat.draft.isBlank()) insertCommand("/") else focus.requestFocus()
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                PixelMascot(activeBackend, size = 29.dp)
-            }
-
-            // Always usable: offline the message waits in the outbox and goes once the server is back.
-            val ready = (chat.draft.isNotBlank() || chat.picked.isNotEmpty()) && !chat.isLockedGate()
-            if (busy) {
-                Box(
-                    Modifier.size(46.dp).pressBounce().clip(CircleShape).background(p.elevated).border(1.dp, p.line, CircleShape).clickable { vm.stop() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(p.red))
-                }
-            }
-            val sendFill by animateColorAsState(if (ready) p.accent else p.elevated, tween(180), label = "sendFill")
-            AnimatedVisibility(visible = !busy || ready,
-                enter = androidx.compose.animation.scaleIn(tween(180)) + fadeIn(tween(120)),
-                exit = androidx.compose.animation.scaleOut(tween(140)) + fadeOut(tween(100))) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 Box(
                     Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(sendFill)
-                        .border(1.dp, if (ready) p.accent else p.borderSubtle, RoundedCornerShape(10.dp))
-                        .pressBounce()
-                        .clickable { if (ready) vm.submit() else if (vm.link == Link.Off) vm.reconnectNow() },
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(p.elevated)
+                        .border(1.dp, p.borderSubtle, CircleShape)
+                        .clickable { picker.launch("*/*") },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Send,
-                        "Отправить",
-                        tint = if (ready) (if (p.light) Color.White else Color(0xFF0E1318)) else p.muted,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    Icon(androidx.compose.ui.res.painterResource(R.drawable.relay_add), "Прикрепить файлы или фото", tint = p.text, modifier = Modifier.size(22.dp))
+                }
+
+                if (activeBackend != "agy") {
+                    Row(Modifier.heightIn(min = 48.dp).clip(CircleShape)
+                        .semantics { contentDescription = "Select effort" }
+                        .clickable { effortOpen = true }.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Label(concreteEffort(chat.effort).replaceFirstChar { it.uppercase() }, 13.sp, p.text,
+                            maxLines = 1)
+                        Icon(androidx.compose.ui.res.painterResource(R.drawable.relay_down), null, tint = p.muted, modifier = Modifier.size(16.dp))
+                    }
+                }
+                IconButton(R.drawable.relay_settings, "Response settings") { settingsOpen = true }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // The companion opens slash commands.
+                Box(
+                    Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .semantics { contentDescription = "Команды" }
+                        .clickable {
+                            if (chat.draft.isBlank()) insertCommand("/") else focus.requestFocus()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PixelMascot(activeBackend, size = 29.dp)
+                }
+
+                // Always usable: offline the message waits in the outbox and goes once the server is back.
+                val ready = (chat.draft.isNotBlank() || chat.picked.isNotEmpty()) && !chat.isLockedGate()
+                if (busy) {
+                    Box(
+                        Modifier.size(46.dp).pressBounce().clip(CircleShape).background(p.elevated).border(1.dp, p.line, CircleShape).clickable { vm.stop() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(p.red))
+                    }
+                }
+                val sendFill by animateColorAsState(if (ready) p.accent else p.elevated, tween(180), label = "sendFill")
+                AnimatedVisibility(visible = !busy || ready,
+                    enter = androidx.compose.animation.scaleIn(tween(180)) + fadeIn(tween(120)),
+                    exit = androidx.compose.animation.scaleOut(tween(140)) + fadeOut(tween(100))) {
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(sendFill)
+                            .border(1.dp, if (ready) p.accent else p.borderSubtle, RoundedCornerShape(10.dp))
+                            .pressBounce()
+                            .clickable { if (ready) vm.submit() else if (vm.link == Link.Off) vm.reconnectNow() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            androidx.compose.ui.res.painterResource(R.drawable.relay_send),
+                            "Отправить",
+                            tint = if (ready) (if (p.light) Color.White else Color(0xFF0E1318)) else p.muted,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
+        }
+    }
+    ComposerDust(bottom = true)
+}
+
+@Composable
+private fun ComposerDust(bottom: Boolean) {
+    val tone = LocalPalette.current.accent
+    val phase = loopPhase(true, 18000, label = "composer dust")
+    Canvas(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(if (bottom) 21.dp else 12.dp)) {
+        val count = (size.width / (if (bottom) 6.dp else 9.dp).toPx()).roundToInt().coerceIn(36, 180)
+        for (i in 0 until count) {
+            val seed = i * 2.39996 + if (bottom) 1.2 else 0.0
+            val angle = phase * 2 * Math.PI + seed
+            val drift = kotlin.math.sin(angle).toFloat()
+            val x = 4.dp.toPx() + (size.width - 8.dp.toPx()) * (i + 0.5f) / count + drift * 2.8.dp.toPx()
+            val y = size.height * (0.50f + 0.20f * kotlin.math.sin(angle + seed).toFloat() +
+                0.14f * kotlin.math.cos(angle * 2 + seed).toFloat())
+            val radius = (0.85f + (i % 4) * 0.32f).dp.toPx()
+            val tint = tone.copy(alpha = 0.27f + 0.10f * kotlin.math.cos(angle).toFloat())
+            if (bottom && i % 7 == 0) {
+                drawCircle(tint, radius + 0.75.dp.toPx(), Offset(x, y), style = Stroke(0.9.dp.toPx()))
+            } else {
+                drawCircle(tint, radius, Offset(x, y))
+            }
+        }
+    }
+}
+
+@Composable
+private fun EffortRail(chat: Chat, model: String, ultra: Boolean) {
+    val p = LocalPalette.current
+    val levels = listOf("low", "medium", "high", "xhigh", "max") + if (ultra) listOf("ultra") else emptyList()
+    val index = levels.indexOf(concreteEffort(chat.effort)).coerceAtLeast(0)
+    var drag by remember(chat.sid, levels.size) { mutableStateOf<Float?>(null) }
+    val resting = index.toFloat() / levels.lastIndex
+    val animated by animateFloatAsState(drag ?: resting,
+        if (drag == null) tween(240) else androidx.compose.animation.core.snap(), label = "effort position")
+    val power = drag ?: animated
+    val phase = loopPhase(true, 5200, label = "effort particles")
+    val color = androidx.compose.ui.graphics.lerp(Color(0xff318ff4), Color(0xffaa73ff), power)
+    fun choose(level: Int) { chat.effort = levels[level.coerceIn(levels.indices)] }
+    Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Label(levels[index].replaceFirstChar { it.uppercase() }, 20.sp,
+            if (p.light) Color(0xff52418a) else androidx.compose.ui.graphics.lerp(color, Color.White, 0.30f), FontWeight.SemiBold)
+        Label(model, 13.sp, p.muted, maxLines = 1)
+        Canvas(Modifier.fillMaxWidth().height(56.dp)
+            .semantics {
+                contentDescription = "Select effort"
+                stateDescription = levels[index]
+                progressBarRangeInfo = ProgressBarRangeInfo(index.toFloat(), 0f..levels.lastIndex.toFloat(), levels.size - 2)
+                setProgress { value -> choose(value.roundToInt()); true }
+            }
+            .onKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) false
+                else when (event.key) {
+                    Key.DirectionLeft -> { choose(index - 1); true }
+                    Key.DirectionRight -> { choose(index + 1); true }
+                    Key.MoveHome -> { choose(0); true }
+                    Key.MoveEnd -> { choose(levels.lastIndex); true }
+                    else -> false
+                }
+            }.focusable()
+            .pointerInput(chat.sid, levels.size) {
+                val inset = 12.dp.toPx()
+                fun fraction(x: Float) = ((x - inset) / (size.width - 2 * inset).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                try {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        var tracking = false
+                        do {
+                            val event = awaitPointerEvent()
+                            val point = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (point.isConsumed) break
+                            val offset = point.position - down.position
+                            if (!tracking && kotlin.math.abs(offset.y) > viewConfiguration.touchSlop &&
+                                kotlin.math.abs(offset.y) > kotlin.math.abs(offset.x)) break
+                            if (kotlin.math.abs(offset.x) > viewConfiguration.touchSlop) tracking = true
+                            val value = fraction(point.position.x)
+                            if (tracking) {
+                                drag = value
+                                choose((value * levels.lastIndex).roundToInt())
+                                point.consume()
+                            }
+                            if (!point.pressed) {
+                                choose((value * levels.lastIndex).roundToInt())
+                                point.consume()
+                                break
+                            }
+                        } while (true)
+                        drag = null
+                    }
+                } finally { drag = null }
+            }) {
+            val radius = 11.dp.toPx()
+            val inset = 12.dp.toPx()
+            val span = (size.width - 2 * inset).coerceAtLeast(0f)
+            val thumb = Offset(inset + span * power, center.y)
+            val origin = Offset(inset - radius, center.y - radius)
+            drawRoundRect(p.line, topLeft = origin, size = Size(span + 2 * radius, 2 * radius), cornerRadius = CornerRadius(radius))
+            val width = span * power + 2 * radius
+            drawRoundRect(androidx.compose.ui.graphics.Brush.horizontalGradient(
+                listOf(Color(0xff187ce7), color), startX = origin.x, endX = origin.x + width),
+                topLeft = origin, size = Size(width, 2 * radius), cornerRadius = CornerRadius(radius))
+            for (i in 0 until (4 + 22 * power).toInt()) {
+                val x = inset + ((i * 0.618f + phase) % 1f) * span * power
+                val y = center.y + radius * 0.52f * sin(phase * 2 * Math.PI + i).toFloat()
+                drawCircle(Color.White.copy(alpha = 0.50f), 1.dp.toPx(), Offset(x, y))
+            }
+            for (level in levels.indices) {
+                drawCircle(Color.White.copy(alpha = 0.32f), 1.4.dp.toPx(),
+                    Offset(inset + span * level / levels.lastIndex, center.y))
+            }
+            drawCircle(color, radius, thumb)
+            drawCircle(Color.White, radius - 1.dp.toPx(), thumb)
         }
     }
 }
@@ -3394,7 +3261,7 @@ private fun SettingRow(title: String, label: String, options: List<Pair<String, 
             Label(title, 15.sp, p.text, FontWeight.Medium)
             Spacer(Modifier.weight(1f))
             Label(value, 14.sp, p.muted, maxLines = 2, modifier = Modifier.fillMaxWidth(0.64f))
-            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = p.muted)
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.relay_down), null, Modifier.size(18.dp), tint = p.muted)
         }
         DropdownMenu(open, { open = false }, Modifier.background(p.elevated)) {
             for ((id, name) in options) DropdownMenuItem({ Label(name) }, { open = false; choose(id) })
@@ -3426,7 +3293,7 @@ fun Selector(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Label(label, 12.sp, if (accent) tone else p.muted, FontWeight.Medium, maxLines = 1, modifier = Modifier.widthIn(max = 145.dp))
-            Icon(Icons.Default.KeyboardArrowDown, null, tint = if (accent) tone else p.muted, modifier = Modifier.size(15.dp))
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.relay_down), null, tint = if (accent) tone else p.muted, modifier = Modifier.size(15.dp))
         }
         DropdownMenu(open, { open = false }, Modifier.background(p.elevated)) {
             for ((id, name) in options) {
@@ -3721,287 +3588,6 @@ fun SettingsScreen(vm: RelayViewModel) {
                 }
                 Label("Relay для Android 0.8.1 · SSH и общие сессии с ПК", 12.sp, p.muted)
                 Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-}
-
-// --- Live Agent Observatory Sheet ("Радар агентов") ------------------------------------
-
-private data class RadarNode(
-    val sid: String,
-    val title: String,
-    val cwd: String,
-    val backend: String,
-    val active: Boolean,
-    val lockedGate: Boolean,
-    val modified: Double,
-    val session: Session?,
-    val telemetry: TurnTelemetry?,
-)
-
-@Composable
-fun AgentRadarSheet(vm: RelayViewModel, close: () -> Unit) {
-    val p = LocalPalette.current
-    val server = vm.current
-    val defaultBackend = server?.effectiveBackend() ?: "claude"
-
-    val nodes = remember(vm.sessions, vm.running, vm.selected, vm.chats.size) {
-        val fromSessions = vm.sessions.map { s ->
-            val chat = vm.chats[s.id]
-            val isBusy = s.running || s.id in vm.running || (chat != null && chat.version >= 0 && chat.transcript.busy)
-            val b = s.backend.takeIf { it in BACKENDS } ?: chat?.activeBackend() ?: defaultBackend
-            val tel = if (chat != null && !s.isLockedGate() && chat.transcript.messages.isNotEmpty()) {
-                analyzeTurnTelemetry(chat.transcript.messages, isBusy, chat.transcript.status)
-            } else null
-            RadarNode(
-                sid = s.id,
-                title = s.title.ifBlank { lockedSessionTitle(s.modified) },
-                cwd = s.cwd,
-                backend = b,
-                active = isBusy,
-                lockedGate = s.isLockedGate(),
-                modified = s.modified,
-                session = s,
-                telemetry = tel,
-            )
-        }
-        val extraCurrent = vm.chat()?.takeIf { cur -> fromSessions.none { it.sid == cur.sid } }?.let { cur ->
-            val isBusy = cur.version >= 0 && cur.transcript.busy
-            listOf(
-                RadarNode(
-                    sid = cur.sid,
-                    title = cur.title,
-                    cwd = cur.cwd,
-                    backend = cur.activeBackend(),
-                    active = isBusy,
-                    lockedGate = cur.isLockedGate(),
-                    modified = System.currentTimeMillis() / 1000.0,
-                    session = null,
-                    telemetry = if (!cur.isLockedGate() && cur.transcript.messages.isNotEmpty()) {
-                        analyzeTurnTelemetry(cur.transcript.messages, isBusy, cur.transcript.status)
-                    } else null,
-                )
-            )
-        }.orEmpty()
-        (extraCurrent + fromSessions)
-            .sortedWith(compareByDescending<RadarNode> { it.active }.thenByDescending { it.modified })
-            .take(6)
-    }
-
-    val activeCount = nodes.count { it.active }
-
-    Sheet(close) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OrbitalEmblem(if (activeCount > 0) p.green else p.accent, active = activeCount > 0, size = 30.dp)
-                Column(Modifier.weight(1f)) {
-                    Label("Радар агентов", 18.sp, p.text, FontWeight.SemiBold)
-                    Label(
-                        "${server?.name?.ifBlank { server.host } ?: "Сервер"} · живая топология сессий",
-                        12.sp,
-                        p.muted,
-                        maxLines = 1,
-                    )
-                }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background((if (activeCount > 0) p.green else p.muted).copy(alpha = 0.15f))
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
-                ) {
-                    Label(
-                        if (activeCount > 0) "LIVE · $activeCount" else "Ожидание",
-                        11.sp,
-                        if (activeCount > 0) p.green else p.muted,
-                        FontWeight.Bold,
-                    )
-                }
-            }
-
-            // Visual Server -> Active/Recent Agents Topology Graph
-            val graphShape = RoundedCornerShape(16.dp)
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(126.dp)
-                    .clip(graphShape)
-                    .background(p.base)
-                    .specularBorder(graphShape, p.specularTop, p.line)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                val graphNodes = nodes.take(5)
-                val violet = phaseColor(ToolPhase.Subagent, p.light)
-                Canvas(Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val hub = Offset(w * 0.14f, h * 0.50f)
-
-                    // Radar background grid rings around Server Hub
-                    drawCircle(p.accent.copy(alpha = 0.08f), h * 0.46f, hub)
-                    drawCircle(p.line.copy(alpha = 0.5f), h * 0.44f, hub, style = Stroke(width = 1.dp.toPx()))
-                    drawCircle(p.line.copy(alpha = 0.35f), h * 0.27f, hub, style = Stroke(width = 1.dp.toPx()))
-
-                    if (graphNodes.isNotEmpty()) {
-                        val count = graphNodes.size
-                        for ((idx, node) in graphNodes.withIndex()) {
-                            val ny = if (count == 1) h * 0.5f else h * (0.14f + 0.72f * idx / (count - 1).toFloat())
-                            val target = Offset(w * 0.76f, ny)
-                            val nTone = backendColor(node.backend, p.light)
-                            val curve = Path().apply {
-                                moveTo(hub.x + 12.dp.toPx(), hub.y)
-                                cubicTo(
-                                    w * 0.42f, hub.y,
-                                    w * 0.48f, target.y,
-                                    target.x - 10.dp.toPx(), target.y,
-                                )
-                            }
-                            drawPath(
-                                path = curve,
-                                color = nTone.copy(alpha = if (node.active) 0.78f else 0.32f),
-                                style = Stroke(width = if (node.active) 2.2.dp.toPx() else 1.3.dp.toPx(), cap = StrokeCap.Round),
-                            )
-
-                            val nr = if (node.active) 7.5.dp.toPx() else 5.5.dp.toPx()
-                            if (node.active) {
-                                drawCircle(nTone.copy(alpha = 0.22f), nr * 1.9f, target)
-                                drawArc(
-                                    color = nTone,
-                                    startAngle = -50f,
-                                    sweepAngle = 220f,
-                                    useCenter = false,
-                                    topLeft = target - Offset(nr * 1.35f, nr * 1.35f),
-                                    size = Size(nr * 2.7f, nr * 2.7f),
-                                    style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),
-                                )
-                            }
-                            drawCircle(p.elevated, nr, target)
-                            drawCircle(nTone, nr, target, style = Stroke(width = 1.8.dp.toPx()))
-                            drawCircle(nTone, nr * 0.45f, target)
-
-                            // Subagent satellite branch when delegations exist
-                            val subs = node.telemetry?.delegations ?: 0
-                            if (subs > 0) {
-                                val sat = Offset(w * 0.91f, (target.y - 6.dp.toPx()).coerceIn(8.dp.toPx(), h - 8.dp.toPx()))
-                                drawLine(violet.copy(alpha = 0.65f), Offset(target.x + nr, target.y), sat, 1.4.dp.toPx(), StrokeCap.Round)
-                                drawCircle(violet.copy(alpha = 0.25f), 6.5.dp.toPx(), sat)
-                                drawCircle(violet, 3.8.dp.toPx(), sat)
-                            }
-                        }
-                    }
-
-                    // Draw Server Hub Node on top
-                    val hr = 11.dp.toPx()
-                    drawCircle(p.accent.copy(alpha = 0.24f), hr * 1.55f, hub)
-                    drawCircle(p.elevated, hr, hub)
-                    drawCircle(p.accent, hr, hub, style = Stroke(width = 2.dp.toPx()))
-                    drawCircle(if (vm.link == Link.Online) p.green else p.amber, 4.dp.toPx(), hub)
-                }
-                Label(
-                    server?.name?.ifBlank { server.host } ?: "SSH Hub",
-                    10.5.sp,
-                    p.muted,
-                    FontWeight.SemiBold,
-                    maxLines = 1,
-                    modifier = Modifier.align(Alignment.BottomStart),
-                )
-                Label(
-                    if (graphNodes.isEmpty()) "Нет сессий" else "Узлов: ${graphNodes.size}",
-                    10.5.sp,
-                    p.muted,
-                    maxLines = 1,
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                )
-            }
-
-            if (nodes.isEmpty()) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                    Label("Пока нет активных или недавних сессий на сервере.", 13.sp, p.muted)
-                }
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    for ((idx, node) in nodes.withIndex()) {
-                        val nTone = backendColor(p, node.backend)
-                        val cardShape = RoundedCornerShape(14.dp)
-                        val isLast = idx == nodes.lastIndex
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .drawBehind {
-                                    val x = 8.dp.toPx()
-                                    val midY = size.height * 0.5f
-                                    drawLine(p.line, Offset(x, 0f), Offset(x, if (isLast) midY else size.height), 1.5.dp.toPx())
-                                    drawLine(nTone.copy(alpha = 0.7f), Offset(x, midY), Offset(18.dp.toPx(), midY), 1.5.dp.toPx())
-                                    drawCircle(nTone, 3.2.dp.toPx(), Offset(x, midY))
-                                }
-                                .padding(start = 20.dp),
-                        ) {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(cardShape)
-                                    .background(if (node.active) p.mix(p.surface, nTone, 0.08f) else p.surface)
-                                    .specularBorder(
-                                        cardShape,
-                                        if (node.active) nTone.copy(alpha = 0.55f) else p.specularTop,
-                                        if (node.active) nTone.copy(alpha = 0.25f) else p.borderSubtle,
-                                    )
-                                    .clickable {
-                                        if (node.session != null) {
-                                            vm.open(node.session)
-                                        } else {
-                                            vm.screen = Screen.Chat
-                                        }
-                                        close()
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                    BackendBadge(node.backend, compact = true, showDot = true)
-                                    Label(node.title, 13.5.sp, p.text, FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
-                                    if (node.active) {
-                                        NeuralWaveform(nTone, active = true, width = 16.dp, height = 10.dp)
-                                    } else {
-                                        Label(relative(node.modified), 11.sp, p.muted, maxLines = 1)
-                                    }
-                                }
-                                val tel = node.telemetry
-                                when {
-                                    node.lockedGate -> Label("Защищена паролем · нажми для входа", 11.5.sp, p.amber, maxLines = 1)
-                                    tel != null && tel.totalActions > 0 -> {
-                                        Label(
-                                            "${tel.activeHeadline} · ${tel.doneActions}/${tel.totalActions} ${stepsWord(tel.totalActions)}",
-                                            11.5.sp,
-                                            if (node.active) nTone else p.muted,
-                                            maxLines = 1,
-                                        )
-                                        Row(
-                                            Modifier.fillMaxWidth().height(3.5.dp).clip(CircleShape).background(p.base),
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            if (tel.reads > 0) Box(Modifier.weight(tel.reads.toFloat()).fillMaxHeight().background(phaseColor(ToolPhase.Research, p.light)))
-                                            if (tel.delegations > 0) Box(Modifier.weight(tel.delegations.toFloat()).fillMaxHeight().background(phaseColor(ToolPhase.Subagent, p.light)))
-                                            if (tel.edits > 0) Box(Modifier.weight(tel.edits.toFloat()).fillMaxHeight().background(phaseColor(ToolPhase.Edit, p.light)))
-                                            if (tel.commands > 0) Box(Modifier.weight(tel.commands.toFloat()).fillMaxHeight().background(phaseColor(ToolPhase.Terminal, p.light)))
-                                            if (tel.desktopOps > 0) Box(Modifier.weight(tel.desktopOps.toFloat()).fillMaxHeight().background(phaseColor(ToolPhase.Desktop, p.light)))
-                                            val rest = (tel.totalActions - tel.reads - tel.delegations - tel.edits - tel.commands - tel.desktopOps).coerceAtLeast(0)
-                                            if (rest > 0) Box(Modifier.weight(rest.toFloat()).fillMaxHeight().background(phaseColor(ToolPhase.Other, p.light)))
-                                        }
-                                    }
-                                    node.active -> Label("Выполняется в ${folderName(node.cwd)} · открыть →", 11.5.sp, nTone, maxLines = 1)
-                                    else -> Label("Папка ${folderName(node.cwd)} · открыть →", 11.5.sp, p.muted, maxLines = 1)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                GhostButton("Закрыть", onClick = close)
             }
         }
     }

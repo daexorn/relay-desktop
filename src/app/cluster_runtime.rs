@@ -1265,7 +1265,7 @@ mod tests {
             phone_pairing: None,
             lock_dialog: None,
             agents_open: None,
-            radar_open: None,
+            response_settings: None,
             deleted_sessions: Default::default(),
             reconnect: Default::default(),
             session_unlock_attempts: Default::default(),
@@ -1855,8 +1855,8 @@ mod tests {
 
     #[test]
     fn agent_installer_and_24_themes_work_in_desktop_state() {
-        assert_eq!(crate::model::THEME_SPECS.len(), 44);
-        assert_eq!(design::THEMES.len(), 44);
+        assert_eq!(crate::model::THEME_SPECS.len(), 45);
+        assert_eq!(design::THEMES.len(), 45);
         for (id, _) in design::THEMES {
             assert!(crate::model::valid_theme(id));
         }
@@ -1902,7 +1902,7 @@ mod tests {
     }
 
     #[test]
-    fn radar_command_and_nextgen_agent_visualizations_render_cleanly() {
+    fn agents_command_and_cluster_telemetry_render_cleanly() {
         let (mut app, a, _, config, mut rx_a, _) = fixture();
         app.start_cluster(config, "Verify next-gen visualization".into())
             .unwrap();
@@ -1918,9 +1918,9 @@ mod tests {
             input: json!({"Role": "UI Designer", "Prompt": "Render orbital telemetry"}),
             ..Default::default()
         });
-        app.chats.get_mut(&k).unwrap().draft = "/radar".into();
+        app.chats.get_mut(&k).unwrap().draft = "/agents".into();
         assert!(app.local_command(&a, &k));
-        assert_eq!(app.radar_open.as_deref(), Some(a.id.as_str()));
+        assert_eq!(app.agents_open.as_deref(), Some(a.id.as_str()));
 
         let ctx = app.controller.bus.ctx.clone();
         for width in [680., 1240.] {

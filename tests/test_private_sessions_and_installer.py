@@ -315,6 +315,41 @@ class PrivateSessionsAndInstallerTest(unittest.TestCase):
                 finally:
                     b.close()
 
+    def test_session_list_reuses_vault_titles_and_answers_do_not_reseal_every_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            sid = str(uuid.uuid4())
+            projects = home / ".claude/projects"
+            tpath = make_transcript(projects, sid, "Большая сессия", "Ответ")
+            events = []
+            with mock.patch.dict(os.environ, {"HOME": str(home), "RELAY_BOARD_DIR": str(home / "no-shared")}):
+                b = bridge.Bridge(send=events.append, transcripts=bridge.Transcripts(projects))
+                try:
+                    b.dispatch({"op": "session_lock", "sid": sid, "password": "vault-password-99"})
+                    with mock.patch.object(b.meta, "open_vault", wraps=b.meta.open_vault) as opened:
+                        for _ in range(5):
+                            b.dispatch({"op": "sessions"})
+                        self.assertEqual(opened.call_count, 0)
+                    listed = next(s for s in events[-1]["sessions"] if s["id"] == sid)
+                    self.assertEqual(listed["title"], "Большая сессия")
+
+                    keys = b._caller_keys()[sid.lower()]
+                    b._active_vault_keys[sid.lower()] = keys
+                    b._restore_session_from_vault(sid, keys, keep_vault=True)
+                    self.assertTrue(tpath.is_file())
+                    with mock.patch.object(b.meta, "seal_vault", wraps=b.meta.seal_vault) as sealed:
+                        for _ in range(3):
+                            b._sync_materialized_vault(sid, keep_file=True, throttle=True)
+                        self.assertEqual(sealed.call_count, 1)
+                        self.assertTrue(tpath.is_file())
+                        b._sync_materialized_vault(sid, keep_file=False)
+                        self.assertEqual(sealed.call_count, 2)
+                    self.assertFalse(tpath.exists())
+                    payload = b.meta.open_vault(sid, *keys)
+                    self.assertIn("Ответ", payload["jsonl"])
+                finally:
+                    b.close()
+
     def test_legacy_016_locked_session_auto_quarantined_and_upgraded_on_unlock(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

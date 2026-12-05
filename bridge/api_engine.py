@@ -241,9 +241,8 @@ class ApiRun:
         if self.desktop_enabled and self.owner.desktop:
             try:pc=json.loads(self.desktop_context or '{}')
             except ValueError:pc={}
-            if pc.get('local'):
-                servers.update(json.loads(self.owner.desktop.config(self.sid,('download_file','run_local_command')))['mcpServers'])
-                system+=' relay_desktop tools operate on the connected computer, not this server. Report delivery only after download_file succeeds. Local permission rules are enforced by Relay. Connected computer context: '+self.desktop_context
+            servers.update(self.owner.desktop.config_for_context(self.sid, pc))
+            system+=" Relay device tools act on the device named in their description. Report a change only after a successful result."
         for name,config in servers.items():
             client=MCP(name,config,self.cancel);self.mcp.append(client)
             for tool in client.tools:

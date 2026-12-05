@@ -396,6 +396,13 @@ class CodexEngineTests(unittest.TestCase):
         con.commit()
         con.close()
 
+        logs = self.codex_home / "sessions/2026/12/05"
+        logs.mkdir(parents=True, exist_ok=True)
+        empty_id, file_id = str(uuid.uuid4()), str(uuid.uuid4())
+        header = json.dumps({"type":"session_meta","payload":{"cwd":str(self.project),"instructions":"x"*70000}})
+        prompt = json.dumps({"type":"event_msg","payload":{"type":"user_message","message":"Real task"}})
+        for sid, rows in [(sub_id,[header,prompt]), (empty_id,[header]), (file_id,[header,prompt])]:
+            (logs / f"rollout-{sid}.jsonl").write_text("\n".join(rows))
         hcon = sqlite3.connect(self.codex_home / "thread_history_1.sqlite")
         hcon.execute("CREATE TABLE thread_items (thread_id TEXT, rollout_ordinal INTEGER, item_json TEXT)")
         hcon.execute("INSERT INTO thread_items VALUES (?, 1, ?)", (native_id, json.dumps({"id": "u1", "type": "userMessage", "content": [{"type": "text", "text": "Fix parser"}]})))
@@ -408,6 +415,8 @@ class CodexEngineTests(unittest.TestCase):
         ids = {s["id"] for s in sess["sessions"]}
         self.assertIn(native_id, ids)
         self.assertNotIn(sub_id, ids)
+        self.assertNotIn(empty_id, ids)
+        self.assertEqual(next(row["title"] for row in sess["sessions"] if row["id"] == file_id), "Real task")
 
         self.host.dispatch({"op": "history", "sid": native_id})
         hist, _ = self.wait_for(lambda e: e.get("type") == "history" and e.get("sid") == native_id)

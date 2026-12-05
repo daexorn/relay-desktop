@@ -13,7 +13,7 @@ cases=[('cluster-editor',['--demo-cluster-editor']),('cluster-prompts',['--demo-
        ('commands',['--demo-activity-open']),('settings',['--demo-settings']),
        ('cluster',['--demo-cluster','--theme','midnight']),('forest',['--theme','forest']),
        ('paper',['--theme','paper'])]
-cases += [('home',['--demo-empty']),('home-small',['--demo-empty','--demo-small']),('api',['--demo-api-settings']),('connection',['--demo-connect'])]
+cases += [('effort-small',['--demo-empty','--demo-effort','--demo-small','--theme','noctalia']),('response-settings',['--demo-response-settings','--theme','noctalia']),('home',['--demo-empty']),('home-small',['--demo-empty','--demo-small']),('api',['--demo-api-settings']),('connection',['--demo-connect'])]
 if args.browser_frame:
     cases += [('browser',['--demo-browser-frame',args.browser_frame]),('browser-small',['--demo-browser-frame',args.browser_frame,'--demo-small','--demo-browser-expanded']),('browser-expanded',['--demo-browser-frame',args.browser_frame,'--demo-browser-expanded']),('browser-docked',['--demo-browser-frame',args.browser_frame,'--demo-browser-docked'])]
 for name,extra in cases:

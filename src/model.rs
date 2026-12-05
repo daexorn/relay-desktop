@@ -499,9 +499,10 @@ fn default_true() -> bool {
 
 /// Shared 44-theme catalog across Desktop GUI, Relay TUI, and Android (32 dark + 12 light):
 /// `(id, label, is_light, [base, side, rail, surface, line, text, muted, accent])`.
-pub const THEME_SPECS: [(&str, &str, bool, [u32; 8]); 44] = [
+pub const THEME_SPECS: [(&str, &str, bool, [u32; 8]); 45] = [
     ("graphite", "Графит", false, [0x141616, 0x171919, 0x111313, 0x202323, 0x393d3c, 0xf1f2ec, 0xb0b5b2, 0xadd4be]),
     ("midnight", "Полночь", false, [0x0f1520, 0x141d2b, 0x0b111b, 0x1b2739, 0x2b3b52, 0xe5edf9, 0x95a5bd, 0x89aef1]),
+    ("noctalia", "Noctalia", false, [0x222222, 0x333333, 0x202020, 0x333333, 0x515151, 0xf0f0f0, 0xb9b9b9, 0x4c7899]),
     ("obsidian", "Обсидиан", false, [0x0d0f12, 0x12151a, 0x090b0e, 0x191d24, 0x2a303b, 0xedeff2, 0x9098a6, 0xe5b567]),
     ("tokyo", "Токио", false, [0x1a1b26, 0x16161e, 0x111219, 0x24283b, 0x343b58, 0xc0caf5, 0x7982a9, 0x7aa2f7]),
     ("catppuccin", "Мокко", false, [0x1e1e2e, 0x181825, 0x11111b, 0x313244, 0x45475a, 0xcdd6f4, 0x9399b2, 0xb4befe]),
@@ -675,7 +676,6 @@ pub fn builtin_slash_commands() -> Vec<CommandInfo> {
         ("effort", "Глубина рассуждений: auto, low, medium, high, max", "auto|low|medium|high|max"),
         ("lock", "Установить пароль или заблокировать сессию", ""),
         ("folder", "Открыть окно управления папками сессий", ""),
-        ("radar", "Открыть живой радар агентов на сервере", ""),
         ("theme", "Открыть выбор из 44 тем оформления", "[тема]"),
         ("login", "Авторизовать агента через серверный браузер", "[claude|codex|agy]"),
         ("install", "Установить или обновить CLI на сервере", "[claude|codex|agy|all]"),

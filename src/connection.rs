@@ -116,6 +116,14 @@ impl Controller {
         )
     }
     pub fn connect(&mut self, server: Server, password: String) {
+        if server.remember && server.fingerprint.is_some() {
+            let profile = server.clone();
+            std::thread::spawn(move || {
+                if crate::storage::password(&format!("phone-tests:{}", profile.id)).is_some() {
+                    let _ = crate::phone_tests::start_from_ui(&profile);
+                }
+            });
+        }
         self.connect_with_worker(server, password, None);
     }
     pub(crate) fn connect_with_worker(&mut self, server: Server, password: String, worker: Option<Zeroizing<String>>) {
@@ -375,7 +383,15 @@ async fn run(
                         });
                         continue;
                     }
-                    if desktop.local(&value){continue;}let mut encoded=serde_json::to_vec(&value)?;encoded.push(b'\n');channel.data(&encoded[..]).await?;
+                    if desktop.local(&value) {
+                        if worker.is_none() && matches!(value["op"].as_str(), Some("_desktop_workspace" | "_tests_policy")) {
+                            let mut frame = serde_json::to_vec(&desktop.availability())?;
+                            frame.push(b'\n');
+                            channel.data(&frame[..]).await?;
+                        }
+                        continue;
+                    }
+                    let mut encoded=serde_json::to_vec(&value)?;encoded.push(b'\n');channel.data(&encoded[..]).await?;
                 },
                 None=>{let _=channel.eof().await;break;}
             },

@@ -14,8 +14,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -173,7 +171,7 @@ private fun ImageViewer(image: ImageBitmap, title: String, action: String?, orig
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Label(title, 15.sp, ink, FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
                 Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = close),
-                    contentAlignment = Alignment.Center) { Icon(Icons.Default.Close, "Закрыть изображение", tint = ink) }
+                    contentAlignment = Alignment.Center) { Icon(androidx.compose.ui.res.painterResource(R.drawable.relay_close), "Закрыть изображение", tint = ink) }
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
                 val w = constraints.maxWidth.toFloat()

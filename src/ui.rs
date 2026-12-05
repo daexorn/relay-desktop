@@ -160,6 +160,8 @@ pub enum Icon {
     Settings,
     Search,
     Folder,
+    FolderOpen,
+    Pin,
     Sun,
     Moon,
     Attach,
@@ -185,7 +187,6 @@ pub enum Icon {
     Spark,
     Pulse,
     Bolt,
-    Radar,
     Layers,
 }
 pub fn icon(p: &egui::Painter, r: Rect, which: Icon, color: Color32) {
@@ -309,15 +310,19 @@ pub fn icon(p: &egui::Painter, r: Rect, which: Icon, color: Color32) {
             ]);
             path(&[(-4., 2.), (2., -4.), (3., -3.), (-3., 3.)]);
         }
-        Icon::Folder => path(&[
-            (-8., -5.),
-            (-3., -5.),
-            (-1., -2.),
-            (8., -2.),
-            (7., 6.),
-            (-7., 6.),
-            (-8., -5.),
-        ]),
+        Icon::Folder | Icon::FolderOpen => {
+            let open = matches!(which, Icon::FolderOpen);
+            let back_right = if open { 7. } else { 9. };
+            path(&[(-9., 7.), (-9., -5.), (-8., -6.5), (-3., -6.5), (-0.5, -4.),
+                (back_right - 1., -4.), (back_right, -3.), (back_right, -1.)]);
+            let (left, right) = if open { (-5.5, 10.5) } else { (-9., 9.) };
+            let face = [v(-9., 6.), v(left, -1.), v(right, -1.), v(if open { 8. } else { 9. }, 6.), v(7., 7.), v(-8., 7.)];
+            p.add(egui::Shape::convex_polygon(face.to_vec(), color.gamma_multiply(0.18), s));
+        }
+        Icon::Pin => {
+            path(&[(-4., -7.), (4., -7.), (3., -5.), (3., -1.), (6., 2.), (-6., 2.), (-3., -1.), (-3., -5.), (-4., -7.)]);
+            line((0., 2.), (0., 8.));
+        }
         Icon::Terminal => {
             p.rect_stroke(
                 Rect::from_center_size(c, Vec2::new(18. * z, 15. * z)),
@@ -535,12 +540,6 @@ pub fn icon(p: &egui::Painter, r: Rect, which: Icon, color: Color32) {
                 color,
                 Stroke::NONE,
             ));
-        }
-        Icon::Radar => {
-            p.circle_stroke(c, 8.2 * z, s);
-            p.circle_stroke(c, 4.4 * z, Stroke::new(1.25 * z, color.gamma_multiply(0.7)));
-            p.circle_filled(c, 1.6 * z, color);
-            line((0., 0.), (5.8, -5.8));
         }
         Icon::Layers => {
             path(&[(0., -7.5), (8., -3.5), (0., 0.5), (-8., -3.5), (0., -7.5)]);

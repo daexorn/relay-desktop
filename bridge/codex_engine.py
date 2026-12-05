@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+from functools import lru_cache
 import sqlite3
 import subprocess
 import threading
@@ -260,6 +261,43 @@ def _clean_title(text, mtime):
     return text or ("Codex · " + time.strftime("%d.%m %H:%M", time.localtime(mtime)))
 
 
+@lru_cache(maxsize=2048)
+def _rollout_heading(path, size, modified_ns):
+    """Skip generated context and tool rows, including long session headers."""
+    clean = globals().get("relay_title_text") or (lambda text: text.strip())
+    cwd = ""
+    with open(path, "rb") as stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            payload = row.get("payload") if isinstance(row, dict) else None
+            if not isinstance(payload, dict):
+                continue
+            if row.get("type") == "session_meta":
+                if isinstance(payload.get("source"), dict) and "subagent" in payload["source"]:
+                    return "", ""
+                cwd = payload.get("cwd") or cwd
+            if payload.get("type") == "user_message":
+                text = payload.get("message", "")
+            elif payload.get("type") == "message" and payload.get("role") == "user":
+                text = payload.get("content", "")
+            else:
+                continue
+            if isinstance(text, list):
+                text = " ".join(str(item.get("text", "")) for item in text if isinstance(item, dict))
+            if isinstance(text, str) and (title := clean(text)):
+                return title, cwd
+            content = payload.get("content")
+            has_image = isinstance(content, list) and any(
+                isinstance(item, dict) and item.get("type") == "input_image" for item in content
+            )
+            if payload.get("images") or payload.get("local_images") or has_image:
+                return "Image attachment", cwd
+    return "", cwd
+
+
 def native_sessions(excluded_ids=None):
     excluded = {s.lower() for s in (excluded_ids or set())} | load_tombstones()
     home = codex_home()
@@ -274,6 +312,8 @@ def native_sessions(excluded_ids=None):
                     subagents = {str(r[0]).lower() for r in con.execute("SELECT child_thread_id FROM thread_spawn_edges")}
                 except sqlite3.Error:
                     pass
+                excluded.update(subagents)
+                excluded.update(str(r[0]).lower() for r in con.execute("SELECT id FROM threads WHERE archived != 0"))
                 rows = con.execute(
                     "SELECT id, cwd, name, title, first_user_message, preview, updated_at, created_at, archived "
                     "FROM threads ORDER BY updated_at DESC LIMIT 1000"
@@ -289,6 +329,8 @@ def native_sessions(excluded_ids=None):
                         mtime /= 1000.0
                     clean = globals().get("relay_title_text") or (lambda text: str(text or "").strip())
                     raw_title = next((value for raw in (name, title, first_msg, preview) if (value := clean(str(raw or "")))), "")
+                    if not raw_title:
+                        continue
                     resolved_cwd = str(Path(cwd).expanduser()) if cwd else str(Path.home())
                     results[low] = {
                         "id": low,
@@ -316,23 +358,10 @@ def native_sessions(excluded_ids=None):
             try:
                 st = rollout.stat()
                 cwd = str(Path.home())
-                first_text = ""
-                with rollout.open("rb") as f:
-                    head = f.read(65536)
-                for line in head.splitlines():
-                    try:
-                        row = json.loads(line)
-                    except ValueError:
-                        continue
-                    payload = row.get("payload") if isinstance(row.get("payload"), dict) else row
-                    if isinstance(payload.get("cwd"), str):
-                        cwd = payload["cwd"]
-                    if not first_text and payload.get("type") in ("message", "user_message") and payload.get("role") in (None, "user"):
-                        content = payload.get("content") or payload.get("message") or ""
-                        if isinstance(content, list):
-                            first_text = " ".join(str(c.get("text") or "") for c in content if isinstance(c, dict))
-                        elif isinstance(content, str):
-                            first_text = content
+                first_text, file_cwd = _rollout_heading(str(rollout), st.st_size, st.st_mtime_ns)
+                if not first_text:
+                    continue
+                cwd = file_cwd or cwd
                 results[low] = {
                     "id": low,
                     "native_id": low,
@@ -730,14 +759,8 @@ class CodexRun:
                 ctx = json.loads(self.desktop_context or "{}")
             except ValueError:
                 ctx = {}
-            local = bool(ctx.get("local", True))
-            tests = ctx.get("tests", "off") if ctx.get("tests") in ("auto", "ask") else "off"
-            tools = (("download_file", "run_local_command") if local else ()) + (("minecraft_test",) if tests != "off" else ())
-            if tools:
-                config = self.owner.desktop.config(self.sid, tools, phone=True) if ctx.get("phone") else self.owner.desktop.config(self.sid, tools)
-                raw_mcp = json.loads(config).get("mcpServers", {})
-                for name, spec in raw_mcp.items():
-                    servers[name] = {"command": spec["command"], "args": spec.get("args", []), "env": spec.get("env", {})}
+            for name, spec in self.owner.desktop.config_for_context(self.sid, ctx).items():
+                servers[name] = {"command": spec["command"], "args": spec.get("args", []), "env": spec.get("env", {})}
         if self.custom_prompt:
             prompt += ("\n\n" if prompt.strip() else "") + self.custom_prompt
         return servers, prompt.strip()[:110000]

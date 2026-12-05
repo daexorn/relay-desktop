@@ -240,25 +240,25 @@ pub(super) fn backend_picker(
                     let label = if ok {
                         title.to_owned()
                     } else {
-                        format!("{title} · не установлен")
+                        format!("{title} · not installed")
                     };
                     ui.selectable_value(backend, id.into(), label);
                 }
-                ui.selectable_value(backend, "api".into(), "Пользовательский API");
+                ui.selectable_value(backend, "api".into(), "Custom API");
             });
             ui.separator();
-            if ui.button("Установить / обновить CLI-агентов…").clicked() {
+            if ui.button("Install or update agents…").clicked() {
                 *open_agents = true;
                 ui.close_menu();
             }
-            if ui.button("Настроить API…").clicked() {
+            if ui.button("Configure API…").clicked() {
                 *configure = true;
                 ui.close_menu();
             }
             for (prov, title) in [
-                ("claude", "Войти в Claude…"),
-                ("codex", "Войти в Codex…"),
-                ("agy", "Войти в AGY…"),
+                ("claude", "Sign in to Claude…"),
+                ("codex", "Sign in to Codex…"),
+                ("agy", "Sign in to AGY…"),
             ] {
                 if ui.button(title).clicked() {
                     *login_provider = Some(prov.into());

@@ -13,6 +13,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -179,16 +183,101 @@ class UiScreenshotTest {
     }
 
     @Test fun composerOpensSettingsWithoutAddingASecondControlsRow() {
-        val vm = connected()
-        vm.open(vm.sessions.first { it.id == "c" })
+        val vm = connected("noctalia")
+        vm.open(vm.sessions.first { it.id == "b" })
         rule.setContent { RelayApp(vm) }
-        rule.onNodeWithText("Настройки ответа").assertDoesNotExist()
-        rule.onNodeWithContentDescription("Настройки ответа").performClick()
-        rule.onNodeWithText("Настройки ответа").assertExists()
-        rule.onNodeWithText("Модель").assertExists()
+        rule.onNodeWithText("Response settings").assertDoesNotExist()
+        val effort = rule.onNodeWithContentDescription("Select effort").fetchSemanticsNode().boundsInRoot
+        val settings = rule.onNodeWithContentDescription("Response settings")
+        val button = settings.fetchSemanticsNode().boundsInRoot
+        assertTrue("Settings must sit directly to the right of effort", button.left >= effort.right && button.top < effort.bottom && button.bottom > effort.top)
+        settings.performClick()
+        rule.onNodeWithText("Response settings").assertExists()
+        rule.onNodeWithText("Model").assertExists()
         shot("13-response-settings")
-        rule.onNodeWithText("Готово").performClick()
-        rule.onNodeWithText("Настройки ответа").assertDoesNotExist()
+        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithText("Select effort").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Select effort").performClick()
+        shot("14-effort")
+        rule.onNodeWithText("Response settings").assertDoesNotExist()
+    }
+
+    @Test fun effortThumbMovesBetweenDetents() {
+        val vm = connected("noctalia")
+        vm.open(vm.sessions.first { it.id == "b" })
+        rule.setContent { RelayApp(vm) }
+        rule.onNodeWithContentDescription("Select effort").performClick()
+        val slider = rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+        val bounds = slider.fetchSemanticsNode().boundsInRoot
+        val scale = rule.activity.resources.displayMetrics.density
+        val inset = 12f * scale
+        val y = bounds.height / 2f
+        val folder = File(out, "effort-motion").apply { mkdirs() }
+        fun x(f: Float) = inset + f * (bounds.width - 2 * inset)
+        fun frame(index: Int, expected: Float? = null) {
+            var captured = false
+            var measured = Double.NaN
+            repeat(8) {
+                if (captured) return@repeat
+                rule.mainClock.advanceTimeBy(32)
+                ShadowLooper.idleMainLooper()
+                rule.runOnIdle {
+                    val view = rule.activity.window.decorView.rootView
+                    val top = (bounds.top - 62 * scale).toInt().coerceAtLeast(0)
+                    val bmp = Bitmap.createBitmap(bounds.width.toInt(), bounds.bottom.toInt() - top, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(bmp)
+                    canvas.translate(-bounds.left, -top.toFloat())
+                    view.draw(canvas)
+                    val middle = (bounds.center.y - top).toInt()
+                    val whites = (0 until bmp.width).filter { col ->
+                        val pixel = bmp.getPixel(col, middle)
+                        android.graphics.Color.red(pixel) > 246 && android.graphics.Color.green(pixel) > 246 &&
+                            android.graphics.Color.blue(pixel) > 246
+                    }
+                    measured = whites.average()
+                    captured = expected == null || (whites.size in (17 * scale).toInt()..(23 * scale).toInt() &&
+                        whites.last() - whites.first() + 1 == whites.size &&
+                        kotlin.math.abs(measured - x(expected)) < 3 * scale)
+                    if (captured) File(folder, "%02d.png".format(index)).outputStream().use {
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    bmp.recycle()
+                }
+            }
+            assertTrue("Thumb center $measured, expected pixel " + expected?.let { x(it) }, captured)
+        }
+        rule.mainClock.autoAdvance = false
+        try {
+            slider.performTouchInput { down(Offset(x(.25f), y)) }
+            frame(0)
+            for (step in 1..22) {
+                val fraction = .25f + step * .031f
+                slider.performTouchInput { moveTo(Offset(x(fraction), y)) }
+                frame(step, if (step > 1) fraction else null)
+            }
+            slider.performTouchInput { up() }
+            repeat(10) { frame(23 + it) }
+            assertTrue(vm.chat()!!.effort in listOf("max", "ultra"))
+        } finally { rule.mainClock.autoAdvance = true }
+    }
+
+    @Test fun wallpaperPreviewAndDismissReturnResult() {
+        val vm = connected("noctalia")
+        vm.open(vm.sessions.first { it.id == "b" })
+        val chat = vm.chat()!!
+        rule.setContent { RelayApp(vm) }
+        rule.onNodeWithContentDescription("Действия чата").performClick()
+        rule.onNodeWithText("Оформление Android").performClick()
+        rule.onNodeWithText("Включить для этого чата").performClick()
+        rule.runOnIdle {
+            vm.handle(JSONObject().put("type","desktop_request").put("tool","android_appearance")
+                .put("id","preview").put("sid",chat.sid).put("input", JSONObject().put("action","wallpaper")
+                    .put("target","both").put("colors",JSONArray(listOf("#222222","#4C7899","#A5A9C6")))))
+        }
+        rule.waitUntil(10000) { rule.onAllNodesWithContentDescription("Предпросмотр обоев").fetchSemanticsNodes().isNotEmpty() }
+        shot("15-android-appearance")
+        rule.onNodeWithText("Отмена").performClick()
+        rule.runOnIdle { assertTrue(chat.appearanceRequest == null) }
     }
 
     @Test fun narrowTableKeepsWrappedCellsAndFollowingTextOnSeparateRows() {

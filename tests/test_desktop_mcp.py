@@ -31,6 +31,20 @@ class DesktopTests(unittest.TestCase):
                 client.sendall((json.dumps({'token':token or self.token,'tool':tool,'input':args})+'\n').encode())
                 with client.makefile('rb') as f:result.put(json.loads(f.readline()))
         threading.Thread(target=worker,daemon=True).start();return result
+    def test_android_appearance_is_scoped_and_waits_for_phone(self):
+        spec = self.service.config_for_context("s", {"local":False, "android_appearance":True})
+        env = spec["relay_desktop"]["env"]
+        self.assertEqual(env["RELAY_DESKTOP_TOOLS"], "android_appearance")
+        token = env["RELAY_DESKTOP_TOKEN"]
+        request = {"action":"wallpaper","target":"lock","colors":["#222222","#4C7899"]}
+        pending = self.call("android_appearance", request, token)
+        event = self.events.get(timeout=2)
+        self.assertEqual(event["input"], request)
+        self.assertTrue(pending.empty())
+        self.service.result(event["id"], {"ok":True,"status":"wallpaper_applied"})
+        self.assertEqual(pending.get(timeout=2)["status"], "wallpaper_applied")
+        self.assertFalse(self.call("android_appearance", {"action":"other"}, token).get(timeout=2)["ok"])
+
     def test_stdio_initialize_and_tools_list(self):
         data=''.join(json.dumps(r)+'\n' for r in [{'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-06-18'}},{'jsonrpc':'2.0','method':'notifications/initialized'},{'jsonrpc':'2.0','id':2,'method':'tools/list'}])
         output=subprocess.run([sys.executable,str(SOURCE)],input=data,text=True,capture_output=True,timeout=3,check=True)

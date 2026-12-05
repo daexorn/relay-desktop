@@ -34,14 +34,13 @@ const HELP: &str = "Relay TUI — Claude Code, Codex, AGY и собственн�
   --cwd ПАПКА           Рабочая папка для новой сессии на сервере
   --check ИМЯ           Проверить SSH и список сессий без запроса к модели
   --demo                Посмотреть интерфейс без подключения и записи настроек
-  --radar               Открыть радар агентов и живую топологию (F6)
   --snapshot ФАЙЛ       Сохранить демонстрационный экран (текст + JSON ячеек)
   --width N --height N  Размер демонстрационного снимка (по умолчанию 120×40)
   --no-mouse            Сохранить обычное выделение/прокрутку терминала мышью
   -V, --version         Версия
   -h, --help            Справка
 
-F2 — серверы; F3 — сессии; F4 — тема; F5 / Ctrl+B — рабочая панель; F6 — радар агентов; F1 — справка.
+F2 — серверы; F3 — сессии; F4 — тема; F5 / Ctrl+B — рабочая панель; F1 — справка.
 Enter — отправить, Alt+Enter / Ctrl+J — строка, Ctrl+C — остановить ответ.
 Профили, защита сессий и история общие с Relay. TUI-черновики хранятся отдельно в tui-state.json.
 ";
@@ -49,7 +48,6 @@ Enter — отправить, Alt+Enter / Ctrl+J — строка, Ctrl+C — о
 #[derive(Default)]
 struct Args {
     demo: bool,
-    radar: bool,
     list: bool,
     connect: Option<String>,
     session: Option<String>,
@@ -80,7 +78,6 @@ fn parse() -> Result<Args> {
                 std::process::exit(0);
             }
             "--demo" => out.demo = true,
-            "--radar" => out.radar = true,
             "--list" => out.list = true,
             "--connect" => out.connect = Some(value()?),
             "--session" => out.session = Some(value()?),
@@ -175,8 +172,17 @@ fn restore_input(mouse: bool) {
 }
 
 fn run() -> Result<()> {
+    let raw: Vec<_> = std::env::args().collect();
+    if let [_, flag, id] = raw.as_slice() {
+        if flag == "--phone-tests" {
+            return relay_desktop::phone_tests::serve(relay_desktop::phone_tests::profile(id)?);
+        }
+    }
     let args = parse()?;
-    if !args.demo && args.snapshot.is_none() { relay_desktop::updates::start(true); }
+    let (update_sender, updates) = std::sync::mpsc::channel();
+    if !args.demo && args.snapshot.is_none() {
+        relay_desktop::updates::start(true, move |version| { let _ = update_sender.send(version); });
+    }
     let mut app = App::new(args.demo || args.snapshot.is_some())?;
     if args.list {
         for server in app.servers() {
@@ -216,9 +222,6 @@ fn run() -> Result<()> {
         app.store.last.insert(host, sid);
     } else if args.new {
         app.new_chat();
-    }
-    if args.radar {
-        app.open_radar();
     }
     if let Some(path) = args.snapshot {
         let buffer = render::snapshot(&mut app, args.width, args.height)?;
@@ -260,9 +263,6 @@ fn run() -> Result<()> {
     if !app.demo {
         if let Some(host) = app.active.clone() {
             app.select_host(host);
-            if args.radar {
-                app.open_radar();
-            }
         } else {
             app.picker(app::Picker::Hosts);
         }
@@ -290,9 +290,11 @@ fn run() -> Result<()> {
         let mut drawn = Instant::now();
         while !app.quit && !shutdown.load(Ordering::Relaxed) {
             redraw |= app.tick();
-            let busy = app.chat().is_some_and(|c| c.busy)
-                || (matches!(app.popup, Some(app::Popup::Radar { .. }))
-                    && app.active_agents_count() > 0);
+            if let Ok([major, minor, patch]) = updates.try_recv() {
+                app.notice = format!("Relay TUI {major}.{minor}.{patch} готов. Перезапусти Relay для обновления.");
+                redraw = true;
+            }
+            let busy = app.chat().is_some_and(|c| c.busy);
             if redraw || busy && drawn.elapsed() >= Duration::from_millis(120) {
                 terminal.draw(|frame| render::draw(frame, &mut app, &mut view))?;
                 redraw = false;

@@ -12,8 +12,8 @@ android {
         applicationId = "dev.relay.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "0.8.6"
+        versionCode = 48
+        versionName = "0.8.11"
     }
     buildTypes {
         release {

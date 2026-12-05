@@ -178,6 +178,10 @@ impl Desktop {
     fn fail(&self, id: &str, message: impl ToString) {
         self.result(id, json!({"ok":false,"message":message.to_string()}));
     }
+    pub fn availability(&self) -> Value {
+        json!({"op":"desktop_available","run_local_command":self.workspace.is_some(),"minecraft_test":self.tests!="off"})
+    }
+
     /// Only messages from the in-process UI queue can enter this method.
     pub fn local(&mut self, value: &Value) -> bool {
         let id = value["id"].as_str().unwrap_or("");
@@ -229,7 +233,7 @@ impl Desktop {
                         let pending: Vec<_> = self
                             .pending
                             .iter()
-                            .filter(|(_, req)| req["sid"] == sid)
+                            .filter(|(_, req)| req["sid"] == sid && req["phone_window"] != true)
                             .map(|(id, _)| id.clone())
                             .collect();
                         for id in pending {
@@ -516,7 +520,7 @@ impl Desktop {
                             .copied()
                             .unwrap_or(false)
                     };
-                    if auto {
+                    if auto && request["phone_window"] != true {
                         self.approve_auto(id);
                     } else {
                         self.bus.send(Event::Data {
@@ -822,6 +826,25 @@ mod tests {
             .try_iter()
             .any(|e| matches!(e,Event::Data{value,..} if value["type"]=="desktop_completed")));
     }
+    #[cfg(unix)]
+    #[test]
+    fn phone_window_test_waits_for_pc_approval_even_if_session_switches_to_auto() {
+        let (controller, _events) = crate::connection::Controller::headless();
+        let (sender, mut outgoing) = tokio::sync::mpsc::unbounded_channel();
+        let mut manager = Desktop::new(sender, controller.bus.clone(), "test".into());
+        manager.local(&json!({"op":"_desktop_workspace","path":std::env::temp_dir()}));
+        let id = uuid::Uuid::new_v4().to_string();
+        let auto = json!({"op":"_desktop_policy","sid":"A","auto":true});
+        manager.local(&auto);
+        manager.incoming(&json!({"type":"desktop_request","sid":"A","id":id,"phone_window":true,
+            "tool":"run_local_command","input":{"command":"printf REMOTE_TEST_OK"}}));
+        manager.local(&auto);
+        assert!(manager.pending.contains_key(&id));
+        assert!(manager.commands.is_empty());
+        manager.local(&json!({"op":"_desktop_approve","id":id}));
+        assert_eq!(outgoing.blocking_recv().unwrap()["result"]["stdout"], "REMOTE_TEST_OK");
+    }
+
     #[test]
     fn automatic_download_can_target_an_absolute_path_outside_starting_directory() {
         let (controller, events) =

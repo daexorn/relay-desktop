@@ -532,14 +532,8 @@ class AgyRun:
                 ctx = json.loads(self.desktop_context or "{}")
             except ValueError:
                 ctx = {}
-            local = bool(ctx.get("local", True))
-            tests = ctx.get("tests", "off") if ctx.get("tests") in ("auto", "ask") else "off"
-            tools = (("download_file", "run_local_command") if local else ()) + (("minecraft_test",) if tests != "off" else ())
-            if tools:
-                config = self.owner.desktop.config(self.sid, tools, phone=True) if ctx.get("phone") else self.owner.desktop.config(self.sid, tools)
-                raw_mcp = json.loads(config).get("mcpServers", {})
-                for name, spec in raw_mcp.items():
-                    add_mcp(name, spec["command"], spec.get("args", []), spec.get("env", {}))
+            for name, spec in self.owner.desktop.config_for_context(self.sid, ctx).items():
+                add_mcp(name, spec["command"], spec.get("args", []), spec.get("env", {}))
         if self.custom_prompt:
             prompt += ("\n\n" if prompt.strip() else "") + self.custom_prompt
         return mcp_list, prompt.strip()[:110000]

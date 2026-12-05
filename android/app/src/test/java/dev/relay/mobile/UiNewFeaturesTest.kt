@@ -45,6 +45,29 @@ class UiNewFeaturesTest {
         assertEquals(0.0, vm.usage["claude"]!!.windows.last().percent)
     }
 
+    @Test fun appearanceNeedsThisPhoneAndWallpaperPreview() {
+        val vm = RelayViewModel(ApplicationProvider.getApplicationContext())
+        vm.attach(ServerProfile(host = "test"))
+        vm.handle(JSONObject().put("type", "hello"))
+        vm.newChat()
+        val chat = vm.chat()!!
+        val sent = mutableListOf<JSONObject>()
+        vm.sentForTest = { sent.add(it) }
+        val input = JSONObject().put("action", "wallpaper").put("target", "lock")
+            .put("colors", JSONArray(listOf("#222222", "#4c7899")))
+        val request = JSONObject().put("type", "desktop_request").put("id", "sample")
+            .put("tool", "android_appearance").put("sid", chat.sid).put("input", input)
+        vm.handle(request)
+        assertEquals(false, sent.last().getJSONObject("result").getBoolean("ok"))
+        vm.appearanceAccess(chat, true)
+        vm.handle(request)
+        assertEquals(request, chat.appearanceRequest)
+        assertEquals(320, wallpaperBitmap(input, 320, 640).width)
+        vm.appearanceAccess(chat, false)
+        assertEquals(null, chat.appearanceRequest)
+        assertEquals(false, sent.last().getBoolean("enabled"))
+    }
+
     @Test fun onlyStableNewerApksAreOffered() {
         assertEquals(true, Updates.newer("0.7.10", "0.7.9"))
         assertEquals(false, Updates.newer("0.7.5", "0.7.5"))
@@ -173,14 +196,8 @@ class UiNewFeaturesTest {
         rule.setContent { RelayApp(vm) }
         rule.waitForIdle()
 
-        // Active Agents Banner is shown on SessionsScreen when >=1 session is running
-        rule.onNodeWithText("2 агента активны").assertExists()
-        rule.onNodeWithText("Радар").performClick()
-        rule.waitForIdle()
-
-        // AgentRadarSheet ("Радар агентов") opens and displays active topology nodes
-        rule.onNodeWithText("Радар агентов").assertExists()
-        rule.onNodeWithText("Выполняется в engine · открыть →").performClick()
+        rule.onNodeWithText("Радар").assertDoesNotExist()
+        rule.onNodeWithText("Оптимизация рендера").performClick()
         rule.waitForIdle()
 
         // 1-tap jump opens the selected session in ChatScreen
@@ -207,10 +224,6 @@ class UiNewFeaturesTest {
         rule.waitForIdle()
         assertEquals(true, chat.transcript.busy)
         rule.onNodeWithText("Конвейер агента", substring = true).assertExists()
-        rule.onAllNodesWithContentDescription("Радар агентов")[0].performClick()
-        rule.waitForIdle()
-        rule.onNodeWithText("Радар агентов").assertExists()
-        rule.onNodeWithText("Закрыть").performClick()
-        rule.waitForIdle()
+        rule.onNodeWithText("Радар агентов").assertDoesNotExist()
     }
 }

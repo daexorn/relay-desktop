@@ -31,8 +31,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/clear", "Открыть новую чистую сессию в текущей папке"),
     ("/help", "Клавиши и команды"),
     ("/menu", "Открыть панель серверов, сессий, агентов и лимитов"),
-    ("/radar", "Живой радар агентов и топология сессий (F6)"),
-    ("/agents", "Открыть радар активных агентов и субагентов (F6)"),
+    ("/agents", "Выбрать агента сессии"),
     ("/hosts", "Выбрать сервер"),
     ("/connect", "Подключиться или переподключиться"),
     ("/disconnect", "Отключиться от сервера"),
@@ -221,6 +220,7 @@ pub enum Field {
     },
 }
 pub enum Confirmation {
+    PhoneTest { server: String, id: String, scroll: u16 },
     Quit,
     Delete {
         server: String,
@@ -272,9 +272,6 @@ pub enum Popup {
         section: usize,
         index: usize,
     },
-    Radar {
-        cursor: usize,
-    },
     Help {
         scroll: usize,
     },
@@ -284,24 +281,8 @@ pub enum Hit {
     Hosts,
     Sessions,
     Workspace,
-    Radar,
     WorkspaceTab(usize),
     WorkspaceItem(usize),
-    RadarItem(usize),
-}
-
-pub struct RadarNode {
-    pub sid: String,
-    pub session: Option<Session>,
-    pub title: String,
-    pub backend: String,
-    pub cwd: String,
-    pub running: bool,
-    pub locked_gate: bool,
-    pub is_current: bool,
-    pub loaded_in_mem: bool,
-    pub telemetry: relay_desktop::model::TurnTelemetry,
-    pub last_tool: String,
 }
 
 pub struct App {
@@ -470,9 +451,6 @@ impl App {
             index: 0,
         });
     }
-    pub fn open_radar(&mut self) {
-        self.popup = Some(Popup::Radar { cursor: 0 });
-    }
     pub fn active_agents_count(&self) -> usize {
         let Some(host) = self.active.as_deref() else {
             return 0;
@@ -516,180 +494,6 @@ impl App {
             c.busy,
             &c.status,
         ))
-    }
-    pub fn radar_nodes(&self) -> Vec<RadarNode> {
-        let Some(host) = self.active.as_deref() else {
-            return Vec::new();
-        };
-        let server = self.server().unwrap_or_default();
-        let current_sid = self.selected.get(host).map(String::as_str);
-        let mut sessions = self
-            .remote
-            .get(host)
-            .map(|r| r.sessions.clone())
-            .unwrap_or_default();
-        sessions.sort_by(|a, b| {
-            let a_run =
-                a.running || self.chats.get(&chat_key(host, &a.id)).is_some_and(|c| c.busy);
-            let b_run =
-                b.running || self.chats.get(&chat_key(host, &b.id)).is_some_and(|c| c.busy);
-            b_run
-                .cmp(&a_run)
-                .then_with(|| (b.pinned > 0.).cmp(&(a.pinned > 0.)))
-                .then_with(|| b.modified.total_cmp(&a.modified))
-        });
-
-        let mut nodes = Vec::new();
-        let mut seen = BTreeSet::new();
-        for s in sessions {
-            seen.insert(s.id.clone());
-            let key = chat_key(host, &s.id);
-            let chat = self.chats.get(&key);
-            let running = s.running || chat.is_some_and(|c| c.busy);
-            let locked_gate = chat.map_or_else(|| s.is_locked_gate(), Chat::is_locked_gate);
-            let backend = chat
-                .map(|c| c.backend.clone())
-                .filter(|b| !b.is_empty())
-                .unwrap_or_else(|| {
-                    self.settings.session_backend(
-                        &server,
-                        &key,
-                        Some(s.backend.as_str()).filter(|b| !b.is_empty()),
-                    )
-                });
-            let (telemetry, last_tool) = if locked_gate {
-                (Default::default(), String::new())
-            } else if let Some(c) = chat {
-                let start = if c.user_at < c.messages.len()
-                    && c.messages.get(c.user_at).is_some_and(|m| m.role == "user")
-                {
-                    c.user_at
-                } else {
-                    c.messages
-                        .iter()
-                        .rposition(|m| m.role == "user")
-                        .unwrap_or(0)
-                };
-                let tel = relay_desktop::model::analyze_turn(
-                    &c.messages,
-                    start,
-                    running,
-                    &c.status,
-                );
-                let last = c
-                    .messages
-                    .iter()
-                    .rev()
-                    .find(|m| m.role == "tool")
-                    .map(|m| {
-                        let prev = relay_desktop::model::tool_target_preview(m, 44);
-                        if prev.is_empty() {
-                            m.tool.clone()
-                        } else {
-                            format!("{} {}", m.tool, prev)
-                        }
-                    })
-                    .unwrap_or_default();
-                (tel, last)
-            } else {
-                let mut tel = relay_desktop::model::TurnTelemetry::default();
-                if running {
-                    tel.active_headline = "Выполняет задачу на сервере".into();
-                }
-                (tel, String::new())
-            };
-            nodes.push(RadarNode {
-                sid: s.id.clone(),
-                title: chat
-                    .map(|c| c.title.clone())
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| s.title.clone()),
-                cwd: chat
-                    .map(|c| c.cwd.clone())
-                    .filter(|d| !d.is_empty())
-                    .unwrap_or_else(|| s.cwd.clone()),
-                backend,
-                running,
-                locked_gate,
-                is_current: current_sid == Some(s.id.as_str()),
-                loaded_in_mem: chat.is_some_and(|c| c.loaded || !c.messages.is_empty()),
-                telemetry,
-                last_tool,
-                session: Some(s),
-            });
-        }
-
-        if let Some(sid) = current_sid {
-            if !seen.contains(sid) {
-                if let Some(c) = self.chats.get(&chat_key(host, sid)) {
-                    let locked_gate = c.is_locked_gate();
-                    let start = c
-                        .messages
-                        .iter()
-                        .rposition(|m| m.role == "user")
-                        .unwrap_or(0);
-                    let telemetry = if locked_gate {
-                        Default::default()
-                    } else {
-                        relay_desktop::model::analyze_turn(
-                            &c.messages,
-                            start,
-                            c.busy,
-                            &c.status,
-                        )
-                    };
-                    let last_tool = if locked_gate {
-                        String::new()
-                    } else {
-                        c.messages
-                            .iter()
-                            .rev()
-                            .find(|m| m.role == "tool")
-                            .map(|m| {
-                                let prev = relay_desktop::model::tool_target_preview(m, 44);
-                                if prev.is_empty() {
-                                    m.tool.clone()
-                                } else {
-                                    format!("{} {}", m.tool, prev)
-                                }
-                            })
-                            .unwrap_or_default()
-                    };
-                    let node = RadarNode {
-                        sid: sid.to_owned(),
-                        session: None,
-                        title: c.title.clone(),
-                        backend: c.backend.clone(),
-                        cwd: c.cwd.clone(),
-                        running: c.busy,
-                        locked_gate,
-                        is_current: true,
-                        loaded_in_mem: true,
-                        telemetry,
-                        last_tool,
-                    };
-                    if c.busy {
-                        nodes.insert(0, node);
-                    } else {
-                        nodes.push(node);
-                    }
-                }
-            }
-        }
-        nodes
-    }
-    fn activate_radar(&mut self, index: usize) {
-        let nodes = self.radar_nodes();
-        let Some(node) = nodes.get(index) else {
-            return;
-        };
-        if let Some(session) = node.session.clone() {
-            self.open_session(session);
-        } else if let Some(host) = self.active.clone() {
-            self.selected.insert(host.clone(), node.sid.clone());
-            self.store.last.insert(host, node.sid.clone());
-            self.dirty = true;
-        }
     }
     pub fn workspace_items(&self) -> Vec<WorkspaceEntry> {
         let mut out = vec![];
@@ -1580,10 +1384,11 @@ impl App {
                 r.requested = Some(Instant::now());
                 r.retries = 0;
                 r.last_refresh = Some(Instant::now());
-                self.controller
-                    .send(host, json!({"op":"_desktop_workspace","path":null}));
-                self.controller
-                    .send(host, json!({"op":"_tests_policy","mode":"off"}));
+                if let Some(profile) = self.settings.servers.iter().find(|s| s.id == host) {
+                    let path = profile.local_workspace.as_ref().filter(|_| profile.local_control);
+                    self.controller.send(host, json!({"op":"_desktop_workspace","path":path}));
+                    self.controller.send(host, json!({"op":"_tests_policy","mode":if profile.tests == "off" { "off" } else { "ask" }}));
+                }
                 self.controller.send(host, json!({"op":"sessions"}));
                 self.controller.send(host, json!({"op":"usage"}));
                 if let Some(b) = self
@@ -1839,9 +1644,20 @@ impl App {
                 self.notice = value["message"].as_str().unwrap_or("").into()
             }
             "desktop_request" => {
-                self.controller
-                    .send(host, json!({"op":"_desktop_deny","id":value["id"]}));
-                self.notice = "Локальный ПК не подключён в этой TUI-сессии".into();
+                if value["phone_window"] == true && self.popup.is_none() {
+                    let details = serde_json::to_string_pretty(&value["input"]).unwrap_or_default();
+                    self.popup = Some(Popup::Confirm {
+                        message: format!("Тест с телефона · {}\n{}", value["tool"], details),
+                        action: Confirmation::PhoneTest { server: host.into(), scroll: 0, id: value["id"].as_str().unwrap_or("").into() },
+                    });
+                } else {
+                    self.controller.send(host, json!({"op":"_desktop_deny","id":value["id"]}));
+                }
+            }
+            "desktop_cancel" => {
+                if matches!(&self.popup, Some(Popup::Confirm { action: Confirmation::PhoneTest { server, id, .. }, .. }) if server == host && Some(id.as_str()) == value["id"].as_str()) {
+                    self.popup = None;
+                }
             }
             "cluster_request" => {
                 self.controller.send(host,json!({"op":"cluster_reply","id":value["id"],"sid":value["sid"],"run":value["run"],"result":{"ok":false,"error":"Управление кластером доступно в графическом Relay. Открой там сессию руководителя."}}));
@@ -2203,7 +2019,6 @@ impl App {
                         | "/exit"
                         | "/menu"
                         | "/panel"
-                        | "/radar"
                         | "/agents"
                         | "/theme"
                         | "/connect"
@@ -2284,7 +2099,7 @@ impl App {
         match command {
             "/help"=>self.popup=Some(Popup::Help{scroll:0}),
             "/menu"|"/panel"=>self.open_workspace(),
-            "/radar"|"/agents"=>self.open_radar(),
+            "/agents"=>self.picker(Picker::Backends),
             "/hosts"=>{if !self.demo{if let Ok(settings)=storage::load(){self.settings=settings;}}self.picker(Picker::Hosts);},
             "/connect"=>if arg.is_empty(){self.connect();}else{let servers=self.servers();let found:Vec<_>=servers.iter().filter(|s|s.id==arg||s.name.eq_ignore_ascii_case(arg)||s.host==arg).collect();if found.len()==1{self.select_host(found[0].id.clone());}else{self.notice="Имя не найдено или неоднозначно. Выбери сервер через F2.".into();}},
             "/disconnect"=>if let Some(host)=self.active.clone(){self.controller.disconnect(&host);self.event(Event::Disconnected{server:host});},
@@ -2652,7 +2467,6 @@ impl App {
                     KeyCode::F(3) => self.command("/sessions"),
                     KeyCode::F(4) => self.picker(Picker::Themes),
                     KeyCode::F(5) => self.open_workspace(),
-                    KeyCode::F(6) => self.open_radar(),
                     KeyCode::Char('q') if ctrl => self.request_quit(),
                     KeyCode::Char('c') if ctrl => {
                         if self.chat().is_some_and(|c| c.busy) {
@@ -2790,8 +2604,7 @@ impl App {
                             Hit::Hosts => self.command("/hosts"),
                             Hit::Sessions => self.command("/sessions"),
                             Hit::Workspace => self.open_workspace(),
-                            Hit::Radar => self.open_radar(),
-                            Hit::WorkspaceTab(_) | Hit::WorkspaceItem(_) | Hit::RadarItem(_) => {}
+                            Hit::WorkspaceTab(_) | Hit::WorkspaceItem(_) => {}
                         }
                     }
                 }
@@ -2941,10 +2754,20 @@ impl App {
                 }
             }
             Popup::Confirm { action, .. } => {
+                if let Confirmation::PhoneTest { scroll, .. } = action {
+                    match key.map(|k| k.code) {
+                        Some(KeyCode::Down) => *scroll = scroll.saturating_add(1),
+                        Some(KeyCode::Up) => *scroll = scroll.saturating_sub(1),
+                        Some(KeyCode::Home) => *scroll = 0,
+                        _ => {}
+                    }
+                }
                 if cancel || (ctrl && key.is_some_and(|k| k.code == KeyCode::Char('n'))) {
+                    if let Confirmation::PhoneTest { server, id, .. } = action { self.controller.send(server, json!({"op":"_desktop_deny","id":id})); }
                     keep = false;
                 } else if ctrl && key.is_some_and(|k| k.code == KeyCode::Char('y')) {
                     match action {
+                        Confirmation::PhoneTest { server, id, .. } => { self.controller.send(server, json!({"op":"_desktop_approve","id":id})); }
                         Confirmation::Quit => self.quit = true,
                         Confirmation::Delete { server, sid } => {
                             self.controller
@@ -3156,21 +2979,13 @@ impl App {
                                         self.command("/sessions");
                                         keep = false;
                                     }
-                                    Hit::Radar => {
-                                        self.open_radar();
-                                        keep = false;
-                                    }
-                                    Hit::RadarItem(_) => {}
                                 }
                             }
                         }
                         _ => {}
                     }
                 } else if let Some(key) = key {
-                    if key.code == KeyCode::F(6) {
-                        self.open_radar();
-                        keep = false;
-                    } else if ctrl && key.code == KeyCode::Char('a') {
+                    if ctrl && key.code == KeyCode::Char('a') {
                         self.command("/add");
                         keep = false;
                     } else if ctrl && key.code == KeyCode::Char('n') {
@@ -3213,83 +3028,6 @@ impl App {
                                     items.get((*index).min(items.len().saturating_sub(1)))
                                 {
                                     self.activate_workspace(item.action.clone());
-                                    keep = false;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            Popup::Radar { cursor } => {
-                let nodes = self.radar_nodes();
-                if cancel || key.is_some_and(|k| k.code == KeyCode::F(6)) {
-                    keep = false;
-                } else if let Input::Mouse(mouse) = event {
-                    match mouse.kind {
-                        MouseEventKind::ScrollUp => *cursor = cursor.saturating_sub(1),
-                        MouseEventKind::ScrollDown => {
-                            *cursor = (*cursor + 1).min(nodes.len().saturating_sub(1))
-                        }
-                        MouseEventKind::Down(crossterm::event::MouseButton::Left) => {
-                            let position = ratatui::layout::Position::new(mouse.column, mouse.row);
-                            if let Some(hit) = self
-                                .hits
-                                .iter()
-                                .find(|(r, _)| r.contains(position))
-                                .map(|(_, h)| h.clone())
-                            {
-                                match hit {
-                                    Hit::Radar => keep = false,
-                                    Hit::RadarItem(idx) => {
-                                        self.activate_radar(idx);
-                                        keep = false;
-                                    }
-                                    Hit::Workspace => {
-                                        self.open_workspace();
-                                        keep = false;
-                                    }
-                                    Hit::Hosts => {
-                                        self.command("/hosts");
-                                        keep = false;
-                                    }
-                                    Hit::Sessions => {
-                                        self.command("/sessions");
-                                        keep = false;
-                                    }
-                                    Hit::WorkspaceTab(_) | Hit::WorkspaceItem(_) => {}
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                } else if let Some(key) = key {
-                    let alt = key.modifiers.contains(KeyModifiers::ALT);
-                    if key.code == KeyCode::F(5) || (ctrl && key.code == KeyCode::Char('b')) {
-                        self.open_workspace();
-                        keep = false;
-                    } else if ctrl && key.code == KeyCode::Char('n') {
-                        self.new_chat();
-                        keep = false;
-                    } else if ctrl && key.code == KeyCode::Char('r') {
-                        self.refresh();
-                    } else {
-                        match key.code {
-                            KeyCode::Up => *cursor = cursor.saturating_sub(1),
-                            KeyCode::Char('k') if !ctrl && !alt => {
-                                *cursor = cursor.saturating_sub(1)
-                            }
-                            KeyCode::Down => {
-                                *cursor = (*cursor + 1).min(nodes.len().saturating_sub(1))
-                            }
-                            KeyCode::Char('j') if !ctrl && !alt => {
-                                *cursor = (*cursor + 1).min(nodes.len().saturating_sub(1))
-                            }
-                            KeyCode::Home => *cursor = 0,
-                            KeyCode::End => *cursor = nodes.len().saturating_sub(1),
-                            KeyCode::Enter => {
-                                if !nodes.is_empty() {
-                                    self.activate_radar((*cursor).min(nodes.len() - 1));
                                     keep = false;
                                 }
                             }
@@ -3570,7 +3308,7 @@ impl App {
             },
         );
 
-        // Preload live Codex session telemetry for the Radar Observatory
+        // Seed the live Codex session telemetry.
         self.ensure_chat("demo", &s2.id, Some(&s2));
         if let Some(bg) = self.chats.get_mut(&chat_key("demo", &s2.id)) {
             bg.loaded = true;
@@ -4043,7 +3781,7 @@ mod tests {
         let mut app = App::new(true).unwrap();
         app.demo();
         let items = app.items(Picker::Themes, "");
-        assert_eq!(items.len(), 44);
+        assert_eq!(items.len(), 45);
         assert!(items.iter().any(|i| i.id == "graphite" && i.detail.contains("Тёмная тема")));
         assert!(items.iter().any(|i| i.id == "synthwave" && i.detail.contains("Тёмная тема")));
         assert!(items.iter().any(|i| i.id == "paper" && i.detail.contains("Светлая тема")));
@@ -4243,65 +3981,10 @@ mod tests {
     }
 
     #[test]
-    fn radar_popup_opens_via_f6_and_commands_navigates_j_k_and_jumps_on_enter() {
+    fn agents_command_opens_backend_selection() {
         let mut app = App::new(true).unwrap();
         app.demo();
-        assert_eq!(app.active_agents_count(), 1);
-
-        let nodes = app.radar_nodes();
-        assert_eq!(nodes.len(), 3);
-        // Running Codex session is prioritized first on the radar
-        assert_eq!(nodes[0].sid, "22222222-2222-4222-8222-222222222222");
-        assert!(nodes[0].running);
-        assert_eq!(nodes[0].backend, "codex");
-        assert_eq!(nodes[0].telemetry.active_headline, "Прогоняю тесты лаунчера");
-        assert_eq!(nodes[0].telemetry.subagents.len(), 1);
-        assert_eq!(nodes[0].telemetry.subagents[0].role, "UI Verifier");
-
-        assert_eq!(nodes[1].sid, "11111111-1111-4111-8111-111111111111");
-        assert!(nodes[1].is_current);
-        assert_eq!(nodes[1].telemetry.total_actions, 5);
-        assert_eq!(nodes[1].telemetry.reads, 2);
-        assert_eq!(nodes[1].telemetry.edits, 1);
-        assert_eq!(nodes[1].telemetry.commands, 1);
-        assert_eq!(nodes[1].telemetry.delegations, 1);
-
-        assert!(nodes[2].locked_gate);
-        assert_eq!(nodes[2].telemetry.total_actions, 0);
-
-        // Open via F6 and toggle closed with F6
-        app.input(key(KeyCode::F(6), KeyModifiers::NONE));
-        assert!(matches!(app.popup, Some(Popup::Radar { cursor: 0 })));
-        app.input(key(KeyCode::F(6), KeyModifiers::NONE));
-        assert!(app.popup.is_none());
-
-        // Open via /radar, navigate with j / k and Down / Up, select running session 0 via Enter
-        app.command("/radar");
-        assert!(matches!(app.popup, Some(Popup::Radar { cursor: 0 })));
-        app.input(key(KeyCode::Char('j'), KeyModifiers::NONE));
-        assert!(matches!(app.popup, Some(Popup::Radar { cursor: 1 })));
-        app.input(key(KeyCode::Char('k'), KeyModifiers::NONE));
-        assert!(matches!(app.popup, Some(Popup::Radar { cursor: 0 })));
-        app.input(key(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(app.popup.is_none());
-        assert_eq!(
-            app.chat().unwrap().sid,
-            "22222222-2222-4222-8222-222222222222"
-        );
-        assert_eq!(app.chat().unwrap().backend, "codex");
-
-        // Open via /agents and select locked session (index 2) -> opens SessionUnlock prompt
         app.command("/agents");
-        app.input(key(KeyCode::Down, KeyModifiers::NONE));
-        app.input(key(KeyCode::Down, KeyModifiers::NONE));
-        assert!(matches!(app.popup, Some(Popup::Radar { cursor: 2 })));
-        app.input(key(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(matches!(
-            app.popup,
-            Some(Popup::Field {
-                kind: Field::SessionUnlock { .. },
-                ..
-            })
-        ));
+        assert!(matches!(app.popup, Some(Popup::Picker { kind: Picker::Backends, .. })));
     }
 }

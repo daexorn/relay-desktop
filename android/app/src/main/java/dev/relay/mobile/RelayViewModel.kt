@@ -40,6 +40,9 @@ class Chat(val sid: String, cwd: String, title: String, model: String, mode: Str
     var effort by mutableStateOf(concreteEffort(effort))
     var draft by mutableStateOf("")
     val previews = mutableStateMapOf<String, String>()
+    var appearanceEnabled by mutableStateOf(false)
+    var appearanceRequest by mutableStateOf<JSONObject?>(null)
+    var windowOnline by mutableStateOf(false)
     var phoneOnline by mutableStateOf(false)
     var phoneJobs by mutableStateOf<List<JSONObject>>(emptyList())
     var turnSummary by mutableStateOf(TurnSummary())
@@ -658,6 +661,40 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
         screen = Screen.Servers
     }
 
+    fun appearanceAccess(chat: Chat, enabled: Boolean) {
+        if (enabled && (chat.isLockedGate() || demo || link != Link.Online || selected != chat.sid)) return
+        chat.appearanceEnabled = enabled
+        if (!enabled) chat.appearanceRequest?.let {
+            finishAppearance(chat, it, JSONObject().put("ok", false).put("message", "Доступ к оформлению завершён"))
+        }
+        send(JSONObject().put("op", "android_appearance_access").put("sid", chat.sid).put("enabled", enabled))
+    }
+
+    fun finishAppearance(chat: Chat, request: JSONObject, result: JSONObject) {
+        if (chat.appearanceRequest !== request) return
+        chat.appearanceRequest = null
+        send(JSONObject().put("op", "desktop_result").put("id", request.getString("id")).put("result", result))
+    }
+
+    private fun handleAppearance(request: JSONObject) {
+        val chat = chats[request.optString("sid")]
+        val input = request.optJSONObject("input")
+        val action = input?.optString("action")
+        val failure = when {
+            chat == null || chat.sid != selected || screen != Screen.Chat || !chat.appearanceEnabled || chat.isLockedGate() -> "Доступ к оформлению выключен"
+            chat.appearanceRequest != null -> "Подтверди предыдущий запрос на телефоне"
+            action == "wallpaper" && input.optString("target", "home") !in listOf("home", "lock", "both") -> "Неизвестный экран для обоев"
+            action !in listOf("inspect", "wallpaper", "shortcut_icon") && appearancePage(action.orEmpty()) == null -> "Неизвестное действие"
+            else -> null
+        }
+        val result = when {
+            failure != null -> JSONObject().put("ok", false).put("message", failure)
+            action == "inspect" -> appearanceInfo(getApplication())
+            else -> { chat?.appearanceRequest = request; return }
+        }
+        send(JSONObject().put("op", "desktop_result").put("id", request.optString("id")).put("result", result))
+    }
+
     private fun send(value: JSONObject) {
         sentForTest?.invoke(value)
         if (demo) {
@@ -758,11 +795,16 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 schedulePoll()
             }
+            "desktop_request" -> if (value.optString("tool") == "android_appearance") handleAppearance(value)
+            "desktop_cancel" -> chats[sid]?.let { c ->
+                if (c.appearanceRequest?.optString("id") == value.optString("id")) c.appearanceRequest = null
+            }
             "image_preview" -> chats[sid]?.takeUnless { it.isLockedGate() }?.let { c ->
                 val path = value.optString("path")
                 if (path in c.previews) c.previews[path] = value.optString("data")
             }
             "phone_tests" -> chats[sid]?.takeUnless { it.isLockedGate() }?.let { c ->
+                c.windowOnline = value.optBoolean("window_online")
                 c.phoneOnline = value.optBoolean("online")
                 val rows = value.optJSONArray("jobs") ?: JSONArray()
                 c.phoneJobs = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
@@ -1473,8 +1515,8 @@ class RelayViewModel(app: Application) : AndroidViewModel(app) {
             .put("mode", c.mode)
             .put("effort", turnEffort.ifBlank { "default" })
             .put("actor", actor.ifBlank { "Relay Android" })
-            .put("desktop_enabled", activeBackend != "api" && phoneKey().isNotBlank())
-            .put("desktop_context", JSONObject().put("phone",true).put("local",true).put("tests","ask"))
+            .put("desktop_enabled", true)
+            .put("desktop_context", JSONObject().put("phone",phoneKey().isNotBlank()).put("window",phoneKey().isBlank()).put("local",true).put("tests","ask"))
             .put("backend", activeBackend)
         if (activeBackend == "api" && !quickSlash) {
             request.put("api", profile.api.request(store.apiKey(profile.id).orEmpty(), c.apiModel))

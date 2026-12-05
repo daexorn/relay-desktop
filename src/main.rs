@@ -57,7 +57,7 @@ fn main() -> eframe::Result {
     if std::env::args().any(|a| a == "--probe") {
         return connection::probe().map_err(|e| eframe::Error::AppCreation(e.into()));
     }
-    if args.len() == 1 { relay_desktop::updates::start(false); }
+    let check_updates = args.len() == 1;
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Relay")
@@ -75,6 +75,15 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Relay",
         options,
-        Box::new(|cc| Ok(Box::new(app::RelayApp::new(cc)))),
+        Box::new(move |cc| {
+            if check_updates {
+                let ctx = cc.egui_ctx.clone();
+                relay_desktop::updates::start(false, move |[major, minor, patch]| {
+                    ctx.data_mut(|d| d.insert_temp(eframe::egui::Id::new(app::UPDATE_NOTICE_ID), format!("{major}.{minor}.{patch}")));
+                    ctx.request_repaint();
+                });
+            }
+            Ok(Box::new(app::RelayApp::new(cc)))
+        }),
     )
 }

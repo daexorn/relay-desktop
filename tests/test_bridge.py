@@ -970,6 +970,63 @@ class HostTests(unittest.TestCase):
         self.assertEqual([e['id'] for e in seen],['x'])
         first.close();second.close()
 
+    def test_phone_command_returns_through_a_connected_desktop(self):
+        def send(conn, value):
+            conn.sendall((json.dumps(value) + '\n').encode())
+        pc, events = self.app()
+        phone, replies = self.app()
+        for resource in (pc, events, phone, replies):
+            self.addCleanup(resource.close)
+        self.next(events, "hello")
+        self.next(replies, "hello")
+        source = (Path(__file__).parents[1] / "bridge/desktop_mcp.py").read_text()
+        with mock.patch.object(bridge, "DESKTOP_SOURCE", source, create=True):
+            service = self.host.bridge.desktop_adapter()
+        service.can_save_phone_result = lambda sid: False
+        send(pc, {"op":"desktop_available","run_local_command":True})
+        send(pc, {"op":"phone_tests","sid":self.sid})
+        self.assertTrue(self.next(events, "phone_tests")["window_online"])
+        config = json.loads(service.config(self.sid, window=True))["mcpServers"]["relay_desktop"]["env"]
+        with socket.socket(socket.AF_UNIX) as agent:
+            agent.settimeout(4)
+            agent.connect(config["RELAY_DESKTOP_SOCKET"])
+            send(agent, {"token":config["RELAY_DESKTOP_TOKEN"], "tool":"run_local_command",
+                         "input":{"command":"cargo test"}})
+            request = self.next(events, "desktop_request")
+            self.assertTrue(request["phone_window"])
+            send(phone, {"op":"desktop_result","id":request["id"],"result":{"ok":False}})
+            send(phone, {"op":"phone_tests","sid":self.sid})
+            self.assertEqual(self.next(replies,"phone_tests")["jobs"][0]["stage"], "running")
+            send(pc, {"op":"desktop_result","id":request["id"],"result":{"ok":True,"stdout":"passed"}})
+            with agent.makefile("rb") as stream:
+                self.assertEqual(json.loads(stream.readline())["stdout"], "passed")
+        send(phone, {"op":"phone_tests","sid":self.sid})
+        self.assertEqual(self.next(replies,"phone_tests")["jobs"][0]["stage"], "done")
+
+    def test_android_appearance_only_routes_to_phone_that_enabled_this_chat(self):
+        phone, replies = self.app()
+        self.addCleanup(phone.close)
+        self.addCleanup(replies.close)
+        self.next(replies, "hello")
+        source = (Path(__file__).parents[1] / "bridge/desktop_mcp.py").read_text()
+        with mock.patch.object(bridge, "DESKTOP_SOURCE", source, create=True):
+            service = self.host.bridge.desktop_adapter()
+        def access(enabled):
+            for value in ({"op":"android_appearance_access","sid":self.sid,"enabled":enabled},
+                          {"op":"phone_tests","sid":self.sid}):
+                phone.sendall((json.dumps(value) + '\n').encode())
+            self.next(replies, "phone_tests")
+        access(True)
+        self.assertEqual(len(self.host.appearance_clients(self.sid)), 1)
+        self.assertFalse(self.host.appearance_clients(str(uuid.uuid4())))
+        ident = str(uuid.uuid4())
+        self.host.route({"type":"desktop_request","tool":"android_appearance","sid":self.sid,"id":ident})
+        self.assertEqual(self.next(replies, "desktop_request")["id"], ident)
+        access(False)
+        with mock.patch.object(service, "result") as failed:
+            self.host.route({"type":"desktop_request","tool":"android_appearance","sid":self.sid,"id":"second"})
+            self.assertFalse(failed.call_args.args[1]["ok"])
+
     def test_new_version_adopts_answers_running_in_the_old_host(self):
         conn,stream=self.app();self.next(stream,'hello')
         conn.sendall((json.dumps({'op':'prompt','sid':self.sid,'cwd':str(self.root),'text':'test','mode':'manual'})+'\n').encode())

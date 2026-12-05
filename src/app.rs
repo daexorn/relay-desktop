@@ -27,6 +27,9 @@ use zeroize::Zeroize;
 use crate::ui::{self as design, Icon, Kind, Palette, accent, GREEN};
 #[derive(Default)]
 struct Remote {
+    selection_mode: bool,
+    confirm_selection: bool,
+    marked: std::collections::BTreeSet<String>,
     auth_available: bool,
     connected: bool,
     connecting: bool,
@@ -224,6 +227,8 @@ impl Drop for FolderPassword {
     }
 }
 
+pub(crate) const UPDATE_NOTICE_ID: &str = "prepared-relay-update";
+
 pub struct RelayApp {
     folder_password: Option<FolderPassword>,
     phone_pairing: Option<(String, zeroize::Zeroizing<String>)>,
@@ -242,7 +247,7 @@ pub struct RelayApp {
     delete_chat: Option<session_actions::DeleteChat>,
     lock_dialog: Option<session_actions::LockDialog>,
     agents_open: Option<String>,
-    radar_open: Option<String>,
+    response_settings: Option<String>,
     deleted_sessions: std::collections::HashSet<String>,
     /// Servers whose connection dropped: next automatic attempt and how many were made.
     reconnect: HashMap<String, (Instant, u32)>,
@@ -328,7 +333,7 @@ impl RelayApp {
             phone_pairing: None,
             lock_dialog: None,
             agents_open: None,
-            radar_open: None,
+            response_settings: None,
             deleted_sessions: Default::default(),
             reconnect: Default::default(),
             session_unlock_attempts: Default::default(),
@@ -429,6 +434,15 @@ impl RelayApp {
             }
             if args.iter().any(|a| a == "--demo-empty") {
                 app.new_chat();
+            }
+            if args.iter().any(|a| a == "--demo-response-settings") {
+                app.response_settings = app.current_key();
+            }
+            if args.iter().any(|a| a == "--demo-effort") {
+                cc.egui_ctx.memory_mut(|m| m.open_popup(egui::Id::new("composer-effort-popup")));
+                if let Some(chat) = app.current_key().and_then(|k| app.chats.get_mut(&k)) {
+                    chat.effort = "max".into();
+                }
             }
             if args
                 .iter()
@@ -1832,8 +1846,8 @@ impl RelayApp {
         let backend_owned = self.backend_for_chat(server, k);
         let backend = backend_owned.as_str();
         let draft_trimmed = self.chats.get(k).map(|c| c.draft.trim().to_owned()).unwrap_or_default();
-        if draft_trimmed == "/radar" || draft_trimmed == "/agents" {
-            self.radar_open = Some(server.id.clone());
+        if draft_trimmed == "/agents" {
+            self.agents_open = Some(server.id.clone());
             if let Some(c) = self.chats.get_mut(k) {
                 c.draft.clear();
             }
@@ -2844,107 +2858,6 @@ impl RelayApp {
                     .get(&server.id)
                     .is_some_and(|r| connected && !r.sessions_loaded);
 
-                // Live Active Agents Radar Card when one or more sessions are working
-                let mut radar_jump: Option<Session> = None;
-                let active_sessions: Vec<Session> = sessions
-                    .iter()
-                    .filter(|s| {
-                        let k = key(&server.id, &s.id);
-                        s.running
-                            || self.chats.get(&k).is_some_and(|c| c.busy)
-                            || self
-                                .remote
-                                .get(&server.id)
-                                .is_some_and(|r| r.running.contains(&s.id))
-                    })
-                    .cloned()
-                    .collect();
-                if !active_sessions.is_empty() {
-                    let light = self.settings.light;
-                    ui.add_space(4.);
-                    egui::CollapsingHeader::new(format!("Радар агентов · {}", active_sessions.len()))
-                        .id_salt(("radar-header", &server.id))
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt(("radar-list", &server.id))
-                                .max_height((ui.ctx().screen_rect().height() * 0.18).clamp(64., 128.))
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| {
-                                    for act in &active_sessions {
-                                        let ak = key(&server.id, &act.id);
-                                        let b = self.backend_for_chat(&server, &ak);
-                                        let b_col = design::backend_color(&b, light);
-                                        let step_hint = self
-                                            .chats
-                                            .get(&ak)
-                                            .map(|c| {
-                                                let t = crate::model::analyze_turn(
-                                                    &c.messages,
-                                                    c.user_at,
-                                                    c.busy,
-                                                    &c.status,
-                                                );
-                                                if !t.active_target.is_empty() {
-                                                    t.active_target
-                                                } else {
-                                                    t.active_headline
-                                                }
-                                            })
-                                            .filter(|s| !s.is_empty())
-                                            .unwrap_or_else(|| "В работе…".into());
-                                        let r_resp = egui::Frame::new()
-                                            .fill(p.base.gamma_multiply(0.65))
-                                            .corner_radius(7.)
-                                            .inner_margin(egui::Margin::symmetric(7, 4))
-                                            .show(ui, |ui| {
-                                                ui.set_width(ui.available_width());
-                                                ui.horizontal(|ui| {
-                                                    let (dot_r, _) = ui.allocate_exact_size(
-                                                        Vec2::splat(8.),
-                                                        egui::Sense::hover(),
-                                                    );
-                                                    ui.painter().circle_filled(dot_r.center(), 3.2, b_col);
-                                                    ui.add(
-                                                        egui::Label::new(
-                                                            RichText::new(model::shorten(&act.title, 22))
-                                                                .size(11.5)
-                                                                .color(p.text),
-                                                        )
-                                                        .truncate(),
-                                                    );
-                                                });
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(model::shorten(&step_hint, 28))
-                                                            .monospace()
-                                                            .size(10.2)
-                                                            .color(b_col),
-                                                    )
-                                                    .truncate(),
-                                                );
-                                            })
-                                            .response;
-                                        if ui
-                                            .interact(
-                                                r_resp.rect,
-                                                ui.id().with(("radar-jump", &act.id)),
-                                                egui::Sense::click(),
-                                            )
-                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                            .clicked()
-                                        {
-                                            radar_jump = Some(act.clone());
-                                        }
-                                    }
-                                });
-                        });
-                }
-                if let Some(target_sess) = radar_jump {
-                    self.select_chat(target_sess);
-                }
-
-                ui.add_space(4.);
                 ui.allocate_ui_with_layout(
                     Vec2::new(ui.available_width(), 26.),
                     Layout::left_to_right(Align::Center),
@@ -2953,6 +2866,12 @@ impl RelayApp {
                         label(ui, "СЕССИИ", 10.5, p.muted);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 4.;
+                            if design::button(ui, "", Some(Icon::Check), Kind::Ghost, p, Vec2::splat(24.)).on_hover_text("Выбрать сессии").clicked() {
+                                let state = self.remote.entry(server.id.clone()).or_default();
+                                state.selection_mode = !state.selection_mode;
+                                state.confirm_selection = false;
+                                state.marked.clear();
+                            }
                             if refreshing {
                                 design::dots(ui, p.muted);
                             } else if design::button(ui, "", Some(Icon::Refresh), Kind::Ghost, p, Vec2::splat(24.))
@@ -2978,6 +2897,34 @@ impl RelayApp {
                         });
                     },
                 );
+                let state = self.remote.entry(server.id.clone()).or_default();
+                if state.selection_mode {
+                    state.marked.retain(|id| sessions.iter().any(|s| &s.id == id && !s.running && !s.locked));
+                    let count = state.marked.len();
+                    let mut remove = false;
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.small_button("Отмена").clicked() {
+                            state.selection_mode = false;
+                            state.confirm_selection = false;
+                            state.marked.clear();
+                        }
+                        let title = if state.confirm_selection { format!("Подтвердить удаление ({count})") } else { format!("Удалить ({count})") };
+                        if ui.add_enabled(connected && count > 0 && !self.demo, egui::Button::new(title)).clicked() {
+                            remove = state.confirm_selection;
+                            state.confirm_selection = true;
+                        }
+                    });
+                    if remove {
+                        let selected = std::mem::take(&mut state.marked);
+                        state.confirm_selection = false;
+                        state.selection_mode = false;
+                        for sid in selected {
+                            if self.deletion_blocked(&server.id, &sid).is_none() && self.cluster_for_chat(&server.id, &sid).is_none() {
+                                self.controller.send(&server.id, json!({"op":"delete_session", "sid":sid}));
+                            }
+                        }
+                    }
+                }
                 let matches = |s: &Session| {
                     query.is_empty()
                         || s.title.to_lowercase().contains(&query)
@@ -2999,7 +2946,7 @@ impl RelayApp {
                         ui.spacing_mut().item_spacing.y = 1.;
                         let mut shown = 0;
                         if !pinned.is_empty() {
-                            section_heading(ui, Some("📌"), "Закреплённые", pinned.len(), None, p, None);
+                            section_heading(ui, Some(Icon::Pin), "Закреплённые", pinned.len(), None, p, None);
                             for session in &pinned {
                                 if let Some(action) = self.session_row(ui, ctx, &server.id, session, &folders, connected, p) {
                                     actions.push(((*session).clone(), action));
@@ -3017,7 +2964,7 @@ impl RelayApp {
                             }
                             let collapsed = folder.closed || (self.settings.collapsed_folders.contains(&folder.id) && query.is_empty());
                             let texture = project_icon::folder_texture(ctx, &folder.icon);
-                            let header = section_heading(ui, Some(if folder.closed { "🔒" } else if collapsed { "📁" } else { "📂" }), &folder.name, inside.len(), Some(collapsed), p, texture.as_ref());
+                            let header = section_heading(ui, Some(if folder.closed { Icon::Lock } else if collapsed { Icon::Folder } else { Icon::FolderOpen }), &folder.name, inside.len(), Some(collapsed), p, texture.as_ref());
                             let password_dialog = |action| FolderPassword {
                                 server: server.id.clone(), folder: folder.id.clone(), name: folder.name.clone(),
                                 action, password: String::new(), confirm: String::new(),
@@ -3164,8 +3111,18 @@ impl RelayApp {
     ) -> Option<RowAction> {
         let mut action = None;
         let k = key(server, &session.id);
+        if self.remote.get(server).is_some_and(|r| r.selection_mode) {
+            let eligible = !session.locked && !session.running && self.deletion_blocked(server, &session.id).is_none() && self.cluster_for_chat(server, &session.id).is_none();
+            let remote = self.remote.get_mut(server).unwrap();
+            let mut checked = remote.marked.contains(&session.id);
+            if ui.add_enabled(eligible, egui::Checkbox::new(&mut checked, &session.title)).changed() {
+                remote.confirm_selection = false;
+                if checked { remote.marked.insert(session.id.clone()); } else { remote.marked.remove(&session.id); }
+            }
+            return None;
+        }
         let selected = self.selected_chat.get(server) == Some(&session.id);
-        let busy = self.chats.get(&k).is_some_and(|c| c.busy)
+        let busy = session.running || self.chats.get(&k).is_some_and(|c| c.busy)
             || self.remote.get(server).is_some_and(|r| r.running.contains(&session.id));
         let title = self.cluster_label(server, &session.id).unwrap_or_else(|| session.title.clone());
         if let Some((sid, text)) = self.renaming.clone().filter(|(sid, _)| *sid == session.id) {
@@ -3246,16 +3203,13 @@ impl RelayApp {
         let t = ctx.animate_bool_with_time(response.id.with("active"), selected, 0.18);
         let hover = ctx.animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
         let mut shapes = vec![egui::Shape::rect_filled(row.rect, 10., design::mix(p.side, p.surface, t.max(hover * 0.6)))];
-        if selected {
-            let pill_h = (row.rect.height() - 24.).clamp(12., 19.);
-            shapes.push(egui::Shape::rect_filled(
-                egui::Rect::from_center_size(
-                    egui::pos2(row.rect.left() + 5.5, row.rect.center().y),
-                    Vec2::new(3., pill_h),
-                ),
-                1.5,
-                accent(),
-            ));
+        if selected || busy {
+            let stroke = if selected {
+                Stroke::new(1.5_f32, design::mix(p.surface, accent(), 0.85))
+            } else {
+                Stroke::new(1.0_f32, design::mix(p.side, accent(), 0.48))
+            };
+            shapes.push(egui::Shape::rect_stroke(row.rect.shrink(0.5), 10., stroke, egui::StrokeKind::Inside));
         }
         ui.painter().set(background, egui::Shape::Vec(shapes));
         let dots_rect = egui::Rect::from_center_size(
@@ -3475,11 +3429,11 @@ impl RelayApp {
                         ui.horizontal(|ui|{
                             let compact_hdr = ui.available_width() < 540.;
                             let right_reserve = if compact_hdr {
-                                if sid_opt.is_some() { 126. } else { 88. }
+                                if sid_opt.is_some() { 82. } else { 44. }
                             } else if sid_opt.is_some() {
-                                216.
+                                156.
                             } else {
-                                176.
+                                118.
                             };
                             let available=(ui.available_width()-right_reserve-ui.spacing().item_spacing.x).max(1.);
                             ui.allocate_ui_with_layout(Vec2::new(available,44.),Layout::top_down(Align::Min),|ui|{
@@ -3503,7 +3457,7 @@ impl RelayApp {
                                     let browser_label = if compact_hdr { "" } else { "Браузер" };
                                     let browser_size = if compact_hdr { Vec2::splat(32.) } else { Vec2::new(106., 32.) };
                                     if design::button(ui,browser_label,Some(Icon::Browser),Kind::Secondary,p,browser_size).on_hover_text("Браузер выбранного сервера").clicked(){self.start_browser(&server);}
-                                    if let Some(sid)=sid_opt {
+                                    if let Some(ref sid)=sid_opt {
                                         let lock_icon = if chat_locked && chat_unlocked { Icon::Unlock } else { Icon::Lock };
                                         let lock_tip = if chat_locked && !chat_unlocked {
                                             "Сессия заблокирована паролем"
@@ -3519,12 +3473,6 @@ impl RelayApp {
                                         if lock_btn.secondary_clicked() && chat_locked && chat_unlocked {
                                             self.relock_session(&server.id, &sid);
                                         }
-                                    }
-                                    if design::button(ui,"",Some(Icon::Radar),Kind::Secondary,p,Vec2::splat(32.))
-                                        .on_hover_text("Радар агентов · живая топология сессий на сервере (/radar)")
-                                        .clicked()
-                                    {
-                                        self.radar_open = Some(server.id.clone());
                                     }
                                 });
                             }
@@ -3695,7 +3643,7 @@ impl RelayApp {
                         left: 20,
                         right: 20,
                         top: 4,
-                        bottom: 14,
+                        bottom: 3,
                     }))
                     .show_separator_line(false)
                     .show_inside(ui, |ui| {
@@ -4271,53 +4219,8 @@ impl RelayApp {
             .backend_installing(&server.id, &backend)
             .map(str::to_owned);
         let models = self.models_for_backend(&server, &backend);
-        let (is_worker_session, active_orchestra) = {
-            let sid = self.chats.get(k).map(|c| c.sid.as_str()).unwrap_or("");
-            let is_w = self.is_worker_chat(&server.id, sid);
-            let orch = if !is_w {
-                self.cluster_store
-                    .runs
-                    .iter()
-                    .find(|r| !r.detached && r.config.leader.server == server.id && r.leader_sid == sid)
-                    .map(|r| {
-                        let w_count = r.config.workers.iter().filter(|w| w.enabled).count();
-                        let w_active = r.tasks.iter().filter(|t| t.state.active()).count();
-                        let (eff_b, eff_m, _) = cluster_runtime::slot_resolved_summary(
-                            &r.config.model_palette.default_worker,
-                            &backend,
-                            Some(&server),
-                        );
-                        let b_short = crate::model::backend_short_label(&eff_b);
-                        let m_disp = if eff_m == "default" {
-                            "авто движка".into()
-                        } else {
-                            model_label(&self.models_for_backend(&server, &eff_b), &eff_m)
-                        };
-                        let role_mods = [
-                            ("кодер", r.config.model_palette.coder.is_some()),
-                            ("ревью", r.config.model_palette.reviewer.is_some()),
-                            ("поиск", r.config.model_palette.researcher.is_some()),
-                            ("быстрый", r.config.model_palette.fast.is_some()),
-                        ]
-                        .into_iter()
-                        .filter(|(_, on)| *on)
-                        .map(|(n, _)| n)
-                        .collect::<Vec<_>>();
-                        let summary = if role_mods.is_empty() {
-                            format!("{b_short} · {m_disp}")
-                        } else {
-                            format!("{b_short} · {m_disp} (+{})", role_mods.join(", "))
-                        };
-                        (r.id.clone(), w_count, w_active, summary)
-                    })
-            } else {
-                None
-            };
-            (is_w, orch)
-        };
+        let can_orchestrate = !self.is_worker_chat(&server.id, &self.chats[k].sid);
         let mut open_orchestra_dlg = false;
-        let mut open_cluster_view: Option<String> = None;
-        let mut disable_orchestra = false;
         self.game_test_cards(ui, &server.id, p);
         let (mut commands, live) = self
             .remote
@@ -4598,47 +4501,7 @@ impl RelayApp {
             ui.add_space(6.);
         }
         let focused = ui.memory(|m| m.has_focus(egui::Id::new("prompt-field")));
-        if let Some((ref rid, w_count, w_active, ref w_summary)) = active_orchestra {
-            egui::Frame::new()
-                .fill(design::mix(p.side, accent(), 0.08))
-                .stroke(Stroke::new(1.0_f32, accent().gamma_multiply(0.35)))
-                .corner_radius(10.)
-                .inner_margin(egui::Margin::symmetric(10, 6))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal_wrapped(|ui| {
-                        let (orb, _) = ui.allocate_exact_size(Vec2::splat(16.), egui::Sense::hover());
-                        design::orbital_core(ui, orb, accent(), w_active > 0 || chat.busy);
-                        label(ui, "Оркестр", 12., accent());
-                        label(
-                            ui,
-                            if w_count == 0 {
-                                format!("Модели агентов: {w_summary} · сам создаст нужных при задаче")
-                            } else if w_active > 0 {
-                                format!("{w_summary} · агентов: {w_count} · в работе: {w_active}")
-                            } else {
-                                format!("{w_summary} · агентов: {w_count}")
-                            },
-                            11.5,
-                            p.muted,
-                        );
-                        if ui.small_button("Модели агентов").clicked() {
-                            open_orchestra_dlg = true;
-                        }
-                        if ui.small_button("Кластер ↗").clicked() {
-                            open_cluster_view = Some(rid.clone());
-                        }
-                        if ui
-                            .small_button("Выкл")
-                            .on_hover_text("Отключить оркестрацию в этом чате и продолжить обычной сессией")
-                            .clicked()
-                        {
-                            disable_orchestra = true;
-                        }
-                    });
-                });
-            ui.add_space(6.);
-        }
+        composer_particles(ui, false);
         let focus = ui
             .ctx()
             .animate_bool_with_time(egui::Id::new("composer-focus"), focused, 0.18);
@@ -4705,8 +4568,6 @@ impl RelayApp {
                 {
                     send = true;
                 }
-                let settings_id = ui.make_persistent_id(("response-settings", k));
-                let mut settings_open = ui.data(|data| data.get_temp::<bool>(settings_id)).unwrap_or(false);
                 ui.add_space(4.);
                 ui.horizontal(|ui| {
                     ui.add_space(-2.);
@@ -4716,18 +4577,18 @@ impl RelayApp {
                     {
                         attach = true;
                     }
-                    let selected_model = if backend == "api" { &api_model } else { &chat.model };
-                    let label = if ui.available_width() < 300. {
-                        String::new()
-                    } else {
-                        model_label(&models, selected_model)
-                    };
-                    if design::chip(ui, &label, Icon::Settings, p, settings_open)
-                        .on_hover_text("Настройки ответа · агент, модель, глубина и режим")
-                        .clicked()
+                    if backend != "agy" {
+                        let selected = if backend == "api" { &api_model } else { &chat.model };
+                        let ultra = backend == "codex" && models.iter().any(|m| m.value == *selected && m.ultra);
+                        if chat.effort == "ultra" && !ultra && (backend != "codex" || models.iter().any(|m| m.value == *selected)) {
+                            chat.effort = "medium".into();
+                        }
+                        effort_picker(ui, &mut chat.effort, ultra, &model_label(&models, selected), p);
+                    }
+                    if design::button(ui, "", Some(Icon::Settings), Kind::Secondary, p, Vec2::splat(30.))
+                        .on_hover_text("Response settings").clicked()
                     {
-                        settings_open = !settings_open;
-                        ui.data_mut(|data| data.insert_temp(settings_id, settings_open));
+                        self.response_settings = Some(k.to_owned());
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.;
@@ -4779,24 +4640,26 @@ impl RelayApp {
                         }
                     });
                 });
-                if settings_open {
-                    ui.add_space(4.);
+            });
+        composer_particles(ui, true);
+        if self.response_settings.as_deref() == Some(k) {
+            let mut open = true;
+            egui::Window::new("Response settings").id(egui::Id::new(("response-settings", k)))
+                .open(&mut open).collapsible(false).resizable(false)
+                .default_width((ui.ctx().screen_rect().width() - 48.).clamp(180., 360.))
+                .show(ui.ctx(), |ui| {
                     ui.horizontal_wrapped(|ui| {
                         api_settings::backend_picker(ui, &mut backend, &mut configure_api, &mut login_provider, &mut open_agents, installed_flags, chat.busy, p);
                         let is_api = backend == "api";
-                        composer_selectors(
-                            ui,
-                            chat,
-                            &mut tests,
-                            &models,
-                            &backend,
-                            if is_api { Some(&mut api_model) } else { None },
-                            (!is_worker_session).then_some((active_orchestra.is_some(), &mut open_orchestra_dlg)),
-                            p,
-                        );
+                        composer_selectors(ui, chat, &mut tests, &models, if is_api { Some(&mut api_model) } else { None }, p);
                     });
-                }
-            });
+                    if can_orchestrate {
+                        ui.separator();
+                        open_orchestra_dlg = ui.button("Orchestra…").clicked();
+                    }
+                });
+            if !open || open_orchestra_dlg { self.response_settings = None; }
+        }
         let current = (chat.model.clone(), chat.mode.clone(), chat.effort.clone());
         // With the server host, model and mode switch even while the agent is answering.
         if live && chat.busy {
@@ -4877,18 +4740,8 @@ impl RelayApp {
             if backend == "api" && server.api.base_url.is_empty() { configure_api = true; }
             self.save();
         }
-        if disable_orchestra {
-            let sid = self.chats.get(k).map(|c| c.sid.clone()).unwrap_or_default();
-            self.disable_chat_orchestra(&server.id, &sid);
-        }
         if open_orchestra_dlg {
             self.open_chat_orchestra_dialog(&server, k);
-        }
-        if let Some(rid) = open_cluster_view {
-            self.cluster_store.selected = Some(rid);
-            self.cluster_open = true;
-            self.board_open = false;
-            self.settings_open = false;
         }
         if install_active_cli {
             self.install_server_agent(&server.id, &backend, "install");
@@ -5393,6 +5246,11 @@ impl RelayApp {
                             ui.add(
                                 egui::Label::new(RichText::new(text).monospace().size(13.)).wrap(),
                             );
+                            if let Some(files) = request["input"]["preview_files"].as_array() {
+                                for path in files.iter().filter_map(Value::as_str) {
+                                    ui.label(format!("Отправить снимок: {path}"));
+                                }
+                            }
                         });
                     label(
                         ui,
@@ -5456,8 +5314,7 @@ impl RelayApp {
             || self.close_confirm
             || self.delete_chat.is_some()
             || self.lock_dialog.is_some()
-            || self.agents_open.is_some()
-            || self.radar_open.is_some();
+            || self.agents_open.is_some();
         let modal_t = ctx.animate_bool_with_time_and_easing(
             egui::Id::new("modal-fade"),
             visible,
@@ -5513,7 +5370,6 @@ impl RelayApp {
         self.folder_modal(ctx, p, modal_t);
         self.project_icon_modal(ctx, p);
         self.agents_dialog(ctx, p, modal_t);
-        self.radar_dialog(ctx, p, modal_t);
         if let Some(mut editor) = self.editor.take() {
             let mut open = true;
             let mut submit = false;
@@ -6038,6 +5894,9 @@ impl RelayApp {
         self.remote.insert(
             s.id.clone(),
             Remote {
+                selection_mode: false,
+                confirm_selection: false,
+                marked: Default::default(),
                 auth_available: true,
                 api_models: vec![],
                 api_tokens: (0, 0),
@@ -6201,7 +6060,7 @@ fn resolve_model(models: &[crate::model::ModelInfo], typed: &str) -> Option<Stri
 
 fn model_label(models: &[crate::model::ModelInfo], value: &str) -> String {
     if !model::explicit_model(value) {
-        return "Выбрать модель".into();
+        return "Select model".into();
     }
     let mut name = models
         .iter()
@@ -6224,21 +6083,127 @@ fn model_label(models: &[crate::model::ModelInfo], value: &str) -> String {
     model::shorten(&name, 28)
 }
 
+fn composer_particles(ui: &mut egui::Ui, bottom: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), if bottom { 21. } else { 12. }), egui::Sense::hover());
+    if !ui.is_rect_visible(rect) { return; }
+    let moving = design::duration(ui.ctx(), 1.) > 0.;
+    let time = if moving { ui.input(|i| i.time) as f32 } else { 0. };
+    let count = (rect.width() / if bottom { 6. } else { 9. }).round().clamp(36., 180.) as usize;
+    for i in 0..count {
+        let seed = i as f32 * 2.39996 + if bottom { 1.2 } else { 0. };
+        let phase = seed + time * (0.40 + (i % 3) as f32 * 0.09);
+        let x = 4. + ((i as f32 + 0.5) / count as f32) * (rect.width() - 8.) + 2.8 * phase.sin();
+        let y = rect.height() * (0.50 + 0.20 * (phase + seed).sin() + 0.14 * (phase * 0.65 + seed).cos());
+        let center = rect.min + Vec2::new(x, y);
+        let radius = 0.85 + (i % 4) as f32 * 0.32;
+        let tint = accent().gamma_multiply(0.27 + 0.10 * phase.cos());
+        if bottom && i % 7 == 0 {
+            ui.painter().circle_stroke(center, radius + 0.75, Stroke::new(0.9_f32, tint));
+        } else {
+            ui.painter().circle_filled(center, radius, tint);
+        }
+    }
+    if moving { ui.ctx().request_repaint_after(Duration::from_millis(33)); }
+}
+
+fn composer_dust(ui: &egui::Ui, rect: egui::Rect, color: Color32, speed: f32, count: usize) {
+    if !ui.is_rect_visible(rect) { return; }
+    let moving = design::duration(ui.ctx(), 1.) > 0.;
+    let phase = if moving { (ui.input(|i| i.time) * speed as f64) as f32 } else { 0. };
+    for i in 0..count {
+        let angle = phase + i as f32 * 2.4;
+        let x = (i as f32 + 0.5 + 0.38 * angle.sin()) / count as f32;
+        let y = 0.5 + 0.31 * (angle + i as f32).cos();
+        ui.painter().circle_filled(rect.min + Vec2::new(x * rect.width(), y * rect.height()),
+            1., color.gamma_multiply(0.18 + 0.09 * angle.sin()));
+    }
+    if moving { ui.ctx().request_repaint_after(Duration::from_millis(50)); }
+}
+
+fn effort_picker(ui: &mut egui::Ui, effort: &mut String, ultra: bool, model: &str, p: Palette) {
+    let levels = [("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "XHigh"), ("max", "Max"), ("ultra", "Ultra")];
+    let levels = &levels[..if ultra { 6 } else { 5 }];
+    let mut index = levels.iter().position(|(id, _)| id == effort).unwrap_or(1);
+    let id = egui::Id::new("composer-effort-popup");
+    let button = ui.button(levels[index].1).on_hover_text("Select effort");
+    if button.clicked() { ui.memory_mut(|m| m.toggle_popup(id)); }
+    egui::popup::popup_above_or_below_widget(ui, id, &button, egui::AboveOrBelow::Above,
+        egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.set_width(218.);
+        ui.vertical_centered(|ui| {
+            let blue = Color32::from_rgb(44, 150, 247);
+            let purple = Color32::from_rgb(169, 107, 250);
+            let intensity = index as f32 / (levels.len() - 1) as f32;
+            label(ui, levels[index].1, 18., design::mix(blue, purple, intensity));
+            label(ui, model, 12., p.muted);
+            let (hit, response) = ui.allocate_exact_size(Vec2::new(206., 38.), egui::Sense::click_and_drag());
+            let rail = egui::Rect::from_center_size(hit.center(), Vec2::new(hit.width(), 22.));
+            let radius = rail.height() / 2.;
+            let range = (rail.left() + radius)..=(rail.right() - radius);
+            let position = response.interact_pointer_pos().map(|pos| egui::remap_clamp(pos.x, range, 0.0..=1.0));
+            if response.clicked() || response.drag_started() { response.request_focus(); }
+            if response.clicked() || response.dragged() || response.drag_stopped() {
+                if let Some(position) = position { index = (position * (levels.len() - 1) as f32).round() as usize; }
+            }
+            if response.has_focus() {
+                ui.input_mut(|input| {
+                    use egui::{Key, Modifiers};
+                    if input.consume_key(Modifiers::NONE, Key::ArrowLeft) { index = index.saturating_sub(1); }
+                    if input.consume_key(Modifiers::NONE, Key::ArrowRight) { index = (index + 1).min(levels.len() - 1); }
+                    if input.consume_key(Modifiers::NONE, Key::Home) { index = 0; }
+                    if input.consume_key(Modifiers::NONE, Key::End) { index = levels.len() - 1; }
+                });
+            }
+            response.widget_info(|| egui::WidgetInfo::slider(true, index as f64, "Select effort"));
+            if response.clicked() || response.dragged() || response.drag_stopped() || response.has_focus() {
+                *effort = levels[index].0.into();
+            }
+            let target = index as f32 / (levels.len() - 1) as f32;
+            let position_id = response.id.with("thumb");
+            let power = if response.dragged() {
+                let fraction = position.unwrap_or(target);
+                ui.ctx().animate_value_with_time(position_id, fraction, 0.);
+                fraction
+            } else {
+                ui.ctx().animate_value_with_time(position_id, target, design::duration(ui.ctx(), 0.24))
+            };
+            let tint = design::mix(blue, purple, power);
+            let start = egui::pos2(rail.left() + radius, rail.center().y);
+            let thumb = egui::pos2(egui::lerp(start.x..=rail.right() - radius, power), start.y);
+            ui.painter().rect_filled(rail, radius, p.line);
+            let mut mesh = egui::Mesh::default();
+            for y in [rail.top(), rail.bottom()] {
+                mesh.colored_vertex(egui::pos2(start.x, y), blue);
+                mesh.colored_vertex(egui::pos2(thumb.x, y), tint);
+            }
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(1, 2, 3);
+            ui.painter().circle_filled(start, radius, blue);
+            ui.painter().add(egui::Shape::mesh(mesh));
+            let fill = egui::Rect::from_min_max(rail.min, egui::pos2(thumb.x, rail.bottom()));
+            composer_dust(ui, fill, Color32::WHITE, 0.3 + power, 4 + index * 4);
+            for level in 0..levels.len() {
+                let x = egui::lerp(start.x..=rail.right() - radius, level as f32 / (levels.len() - 1) as f32);
+                ui.painter().circle_filled(egui::pos2(x, start.y), 1.4, Color32::from_white_alpha(110));
+            }
+            ui.painter().circle_filled(thumb, radius + 1., tint);
+            ui.painter().circle_filled(thumb, radius - 0.5, Color32::WHITE);
+        });
+    });
+}
+
 fn composer_selectors(
     ui: &mut egui::Ui,
     chat: &mut Chat,
     tests: &mut String,
     models: &[crate::model::ModelInfo],
-    backend: &str,
     api_model: Option<&mut String>,
-    orchestra: Option<(bool, &mut bool)>,
     p: Palette,
 ) {
     let previous_style=ui.style().clone();
         chat.effort = model::selected_effort(&chat.effort).to_owned();
         let is_api = api_model.is_some();
         let selected_model = api_model.unwrap_or(&mut chat.model);
-        let mut orchestra = orchestra;
         ui.spacing_mut().button_padding = Vec2::new(8., 5.);
         ui.spacing_mut().interact_size.y = 28.;
         ui.spacing_mut().icon_width = 10.;
@@ -6264,28 +6229,12 @@ fn composer_selectors(
             .wrap_mode(egui::TextWrapMode::Truncate)
             .icon(design::combo_icon)
             .show_ui(ui, |ui| {
-                if let Some((orch_on, open_orch)) = orchestra.as_mut() {
-                    let orch_lbl = if *orch_on {
-                        "✓ Оркестр активен · модели агентов…"
-                    } else {
-                        "⚡ Включить оркестр (модели агентов)…"
-                    };
-                    if ui
-                        .button(RichText::new(orch_lbl).size(12.5).color(accent()))
-                        .on_hover_text("Оркестратор сам создаст нужных агентов под этот чат; задай только их модели")
-                        .clicked()
-                    {
-                        **open_orch = true;
-                        ui.close_menu();
-                    }
-                    ui.separator();
-                }
                 if models.is_empty() && !is_api {
                     for (id, name) in [("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")] {
                         ui.selectable_value(selected_model, id.into(), name);
                     }
                 }
-                if models.is_empty() && is_api { ui.add(egui::TextEdit::singleline(selected_model).hint_text("Идентификатор модели API")); }
+                if models.is_empty() && is_api { ui.add(egui::TextEdit::singleline(selected_model).hint_text("API model ID")); }
                 for m in models.iter().filter(|m| model::explicit_model(&m.value)) {
                     ui.selectable_value(selected_model, m.value.clone(), model_label(models, &m.value))
                         .on_hover_text(&m.description);
@@ -6293,45 +6242,19 @@ fn composer_selectors(
                 if !is_api {
                     ui.separator();
                     ui.horizontal(|ui| {
-                        label(ui, "Своя:", 11.5, p.muted);
+                        label(ui, "Custom", 11.5, p.muted);
                         ui.add(egui::TextEdit::singleline(selected_model).desired_width(150.).hint_text("id модели"));
                     });
                 }
             });
-        if let Some((orch_on, open_orch)) = orchestra {
-            let orch_label = if orch_on { "Оркестр ✓" } else { "Оркестр" };
-            design::wrap_control(ui, orch_label);
-            let btn = egui::Button::new(
-                RichText::new(orch_label)
-                    .size(12.5)
-                    .color(if orch_on { accent() } else { p.muted }),
-            )
-            .fill(if orch_on { accent().gamma_multiply(0.14) } else { p.side })
-            .stroke(Stroke::new(
-                1.0_f32,
-                if orch_on { accent().gamma_multiply(0.55) } else { p.line },
-            ))
-            .corner_radius(egui::CornerRadius::same(8));
-            if ui
-                .add(btn)
-                .on_hover_text(if orch_on {
-                    "Настроить модели агентов оркестра в этом чате"
-                } else {
-                    "Включить оркестрацию прямо в этом чате и выбрать модели агентов"
-                })
-                .clicked()
-            {
-                *open_orch = true;
-            }
-        }
-        design::wrap_control(ui,match chat.mode.as_str(){"auto"=>"Авто","acceptEdits"=>"Правки файлов","plan"=>"План",_=>"С подтверждением"});
+        design::wrap_control(ui,match chat.mode.as_str(){"auto"=>"Auto","acceptEdits"=>"Accept edits","plan"=>"Plan",_=>"Ask"});
         egui::ComboBox::from_id_salt("mode-selector")
             .selected_text(
                 RichText::new(match chat.mode.as_str() {
-                    "auto" => "Авто",
-                    "acceptEdits" => "Правки файлов",
-                    "plan" => "План",
-                    _ => "С подтверждением",
+                    "auto" => "Auto",
+                    "acceptEdits" => "Accept edits",
+                    "plan" => "Plan",
+                    _ => "Ask",
                 })
                 .size(12.5)
                 .color(if chat.mode == "auto" { accent() } else { p.muted }),
@@ -6341,56 +6264,24 @@ fn composer_selectors(
             .icon(design::combo_icon)
             .show_ui(ui, |ui| {
                 for (id, name) in [
-                    ("auto", "Авто"),
-                    ("manual", "С подтверждением"),
-                    ("acceptEdits", "Правки файлов"),
-                    ("plan", "Планирование"),
+                    ("auto", "Auto"),
+                    ("manual", "Ask"),
+                    ("acceptEdits", "Accept edits"),
+                    ("plan", "Plan"),
                 ] {
                     ui.selectable_value(&mut chat.mode, id.into(), name);
                 }
             });
-        if backend != "agy" {
-            let ultra = backend == "codex" && models.iter().any(|m| m.value == *selected_model && m.ultra);
-            if chat.effort == "ultra" && !ultra && (backend != "codex" || models.iter().any(|m| m.value == *selected_model)) { chat.effort = "medium".into(); }
-            design::wrap_control(ui,&format!("Глубина: {}", chat.effort));
-            egui::ComboBox::from_id_salt("effort-selector")
-                .selected_text(
-                    RichText::new(format!(
-                        "Глубина: {}",
-                        chat.effort
-                    ))
-                    .size(12.5)
-                    .color(p.muted),
-                )
-                .width(0.)
-                .wrap_mode(egui::TextWrapMode::Truncate)
-                .icon(design::combo_icon)
-                .show_ui(ui, |ui| {
-                    label(ui, "Глубина размышлений", 12., p.muted);
-                    for (id, name) in [
-                        ("low", "Низкая · Low"),
-                        ("medium", "Средняя · Medium"),
-                        ("high", "Высокая · High"),
-                        ("xhigh", "Очень высокая · xHigh"),
-                        ("max", "Максимальная · Max"),
-                        ("ultra", "Ультра · Ultra"),
-                    ].into_iter().filter(|(id, _)| *id != "ultra" || ultra) {
-                        ui.selectable_value(&mut chat.effort, id.into(), name);
-                    }
-                })
-                .response
-                .on_hover_text("Применяется к следующему сообщению");
-        }
         if is_api {ui.set_style(previous_style);return;}
-        design::wrap_control(ui,&format!("Тесты: {}",match tests.as_str(){"auto"=>"авто","off"=>"выкл",_=>"спрашивать"}));
+        design::wrap_control(ui,&format!("Tests: {}",match tests.as_str(){"auto"=>"Auto","off"=>"Off",_=>"Ask"}));
         egui::ComboBox::from_id_salt("tests-selector")
             .selected_text(
                 RichText::new(format!(
-                    "Тесты: {}",
+                    "Tests: {}",
                     match tests.as_str() {
-                        "auto" => "авто",
-                        "off" => "выкл",
-                        _ => "спрашивать",
+                        "auto" => "Auto",
+                        "off" => "Off",
+                        _ => "Ask",
                     }
                 ))
                 .size(12.5)
@@ -6400,11 +6291,11 @@ fn composer_selectors(
             .wrap_mode(egui::TextWrapMode::Truncate)
             .icon(design::combo_icon)
             .show_ui(ui, |ui| {
-                label(ui, "Игровые тесты на этом ПК", 12., p.muted);
+                label(ui, "Game tests on this PC", 12., p.muted);
                 for (id, name) in [
-                    ("auto", "Авто — запускать сразу"),
-                    ("ask", "Спрашивать перед запуском"),
-                    ("off", "Отключены"),
+                    ("auto", "Run automatically"),
+                    ("ask", "Ask before running"),
+                    ("off", "Disabled"),
                 ] {
                     ui.selectable_value(tests, id.into(), name);
                 }
@@ -6656,7 +6547,7 @@ fn session_menu(
 }
 
 /// A sidebar section title; folders get a chevron and fold on click.
-fn section_heading(ui: &mut egui::Ui, icon: Option<&str>, text: &str, count: usize, collapsed: Option<bool>, p: Palette, texture: Option<&egui::TextureHandle>) -> egui::Response {
+fn section_heading(ui: &mut egui::Ui, icon: Option<Icon>, text: &str, count: usize, collapsed: Option<bool>, p: Palette, texture: Option<&egui::TextureHandle>) -> egui::Response {
     ui.add_space(10.);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.), egui::Sense::click());
     let painter = ui.painter();
@@ -6678,14 +6569,9 @@ fn section_heading(ui: &mut egui::Ui, icon: Option<&str>, text: &str, count: usi
         painter.image(texture.id(), thumb, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)), Color32::WHITE);
         x += 25.;
     } else if let Some(icon) = icon {
-        painter.text(
-            egui::pos2(x + 6., rect.center().y),
-            egui::Align2::CENTER_CENTER,
-            icon,
-            FontId::proportional(if collapsed.is_some() { 13. } else { 11. }),
-            if collapsed.is_some() { accent() } else { p.muted },
-        );
-        x += 19.;
+        let bounds = egui::Rect::from_center_size(egui::pos2(x + 9., rect.center().y), Vec2::splat(18.));
+        design::icon(painter, bounds, icon, if collapsed.is_some() { accent() } else { p.muted });
+        x += 23.;
     }
     let galley = painter.layout_no_wrap(
         if collapsed.is_some() { text.to_owned() } else { text.to_uppercase() },
@@ -7162,6 +7048,17 @@ impl eframe::App for RelayApp {
         if !self.browser_visible() && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::N)) {
             self.new_chat();
         }
+        let update_id = egui::Id::new(UPDATE_NOTICE_ID);
+        if let Some(version) = ctx.data(|d| d.get_temp::<String>(update_id)) {
+            egui::TopBottomPanel::top("update-ready").show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Relay {version} готов к запуску. Перезапусти приложение, когда будет удобно."));
+                    if ui.button("Скрыть").clicked() {
+                        ctx.data_mut(|d| d.remove::<String>(update_id));
+                    }
+                });
+            });
+        }
         if !self.browser_expanded(){self.rail(ctx);}
         if self.browser_visible(){
             if !self.browser_expanded(){self.sidebar(ctx);}
@@ -7271,15 +7168,15 @@ mod tests {
                 egui::CentralPanel::default().show(ctx,|ui|{
                     ui.horizontal_wrapped(|ui|{
                         api_settings::source_picker(ui,&mut api,&mut configure,false,design::palette(false));
-                        let mut open_orch = false;
-                        composer_selectors(ui,&mut chat,&mut tests,&[],"claude",None,Some((false, &mut open_orch)),design::palette(false));
+                        effort_picker(ui, &mut chat.effort, false, "Test model", design::palette(false));
+                        composer_selectors(ui,&mut chat,&mut tests,&[],None,design::palette(false));
                     });
                 });
             });
             let mut labels=0;
             for shape in output.shapes {
                 if let egui::Shape::Text(text)=shape.shape {
-                    if ["Claude Code","Выбрать модель","Авто","Глубина: medium","Тесты: спрашивать"].contains(&text.galley.job.text.as_str()) {
+                    if ["Claude Code","Select model","Auto","Medium","Tests: Ask"].contains(&text.galley.job.text.as_str()) {
                         labels+=1;
                         assert!(screen.expand(0.5).contains_rect(egui::Rect::from_min_size(text.pos,text.galley.size())),"{} outside {width}px toolbar",text.galley.job.text);
                     }
@@ -7478,7 +7375,7 @@ mod tests {
     #[test]
     fn icon_only_buttons_center_their_glyphs_across_all_sizes() {
         for side in [22.0_f32, 24.0, 28.0, 32.0, 36.0] {
-            for icon in [Icon::Download, Icon::Bolt, Icon::Settings, Icon::Refresh, Icon::Radar] {
+            for icon in [Icon::Download, Icon::Bolt, Icon::Settings, Icon::Refresh, Icon::Layers] {
                 let ctx = egui::Context::default();
                 let mut btn_rect = egui::Rect::NOTHING;
                 let output = ctx.run(

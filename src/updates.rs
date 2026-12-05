@@ -17,19 +17,19 @@ fn version(text: &str) -> Option<[u32; 3]> {
     parts.try_into().ok()
 }
 
-pub fn start(tui: bool) {
+pub fn start(tui: bool, ready: impl FnOnce([u32; 3]) + Send + 'static) {
     if cfg!(debug_assertions) || !cfg!(all(target_arch = "x86_64", any(target_os = "linux", target_os = "windows"))) { return; }
     std::thread::spawn(move || loop {
         let delay = match check(tui) {
-            Ok(true) => return,
-            Ok(false) => 6 * 3600,
+            Ok(Some(version)) => { ready(version); return; }
+            Ok(None) => 6 * 3600,
             Err(_) => 900,
         };
         std::thread::sleep(Duration::from_secs(delay));
     });
 }
 
-fn check(tui: bool) -> Result<bool> {
+fn check(tui: bool) -> Result<Option<[u32; 3]>> {
     let current = std::env::current_exe()?;
     let parent = current.parent().context("missing installation directory")?;
     let win = cfg!(windows);
@@ -49,7 +49,7 @@ fn check(tui: bool) -> Result<bool> {
         let candidate = version(name.strip_prefix(&prefix)?.strip_suffix(suffix)?)?;
         (candidate > installed).then_some((candidate, name, record))
     }).max_by_key(|(candidate, _, _)| *candidate);
-    let Some((_, name, record)) = asset else { return Ok(false); };
+    let Some((candidate, name, record)) = asset else { return Ok(None); };
     let url = format!("{DOWNLOAD}{name}");
     let size = record["size"].as_u64().context("missing size")?;
     let digest = record["sha256"].as_str().context("missing checksum")?;
@@ -83,7 +83,7 @@ fn check(tui: bool) -> Result<bool> {
         Ok(())
     })();
     let _ = fs::remove_dir_all(stage);
-    result.map(|()| true)
+    result.map(|()| Some(candidate))
 }
 
 #[cfg(test)]

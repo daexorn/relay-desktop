@@ -31,8 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
@@ -199,7 +197,7 @@ fun ProjectIconEditor(folder: Folder, close: () -> Unit, save: (String) -> Unit)
                         .border(if (index == paletteIndex) 2.dp else 1.dp, if (index == paletteIndex) p.accent else p.line, CircleShape)
                         .semantics { contentDescription = label }.clickable { paletteIndex = index },
                         contentAlignment = Alignment.Center) {
-                        if (index == 0) Icon(Icons.Default.Close, null, tint = p.muted, modifier = Modifier.size(12.dp))
+                        if (index == 0) Icon(androidx.compose.ui.res.painterResource(R.drawable.relay_close), null, tint = p.muted, modifier = Modifier.size(12.dp))
                     }
                 }
             }

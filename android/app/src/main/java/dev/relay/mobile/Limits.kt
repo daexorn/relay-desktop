@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -79,7 +77,7 @@ internal fun LimitsSheet(vm: RelayViewModel, close: () -> Unit) {
                     )
                 }
                 if (vm.link == Link.Online) GhostButton("Обновить", p.accent) { vm.requestUsage(refresh = true) }
-                IconButton(Icons.Default.Close, "Закрыть лимиты", p.muted, close)
+                IconButton(R.drawable.relay_close, "Закрыть лимиты", p.muted, close)
             }
         },
     ) {
@@ -122,7 +120,7 @@ internal fun LimitsSheet(vm: RelayViewModel, close: () -> Unit) {
 }
 
 @Composable
-internal fun ServerOverview(vm: RelayViewModel, running: Int, limits: () -> Unit, radar: () -> Unit) {
+internal fun ServerOverview(vm: RelayViewModel, limits: () -> Unit) {
     val p = LocalPalette.current
     val agents = vm.quotaAgents()
     val preferred = vm.current?.effectiveBackend()
@@ -135,13 +133,7 @@ internal fun ServerOverview(vm: RelayViewModel, running: Int, limits: () -> Unit
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
         .clip(RoundedCornerShape(14.dp)).background(p.surface), verticalAlignment = Alignment.CenterVertically) {
         OverviewItem(Modifier.weight(1.15f), Glyph.Pulse, "Лимиты", summary ?: "По агентам", limits)
-        Box(Modifier.width(1.dp).height(26.dp).background(p.line))
-        val word = when {
-            running % 10 == 1 && running % 100 != 11 -> "агент активен"
-            running % 10 in 2..4 && running % 100 !in 12..14 -> "агента активны"
-            else -> "агентов активны"
-        }
-        OverviewItem(Modifier.weight(1f), Glyph.Radar, "Радар", if (running > 0) "$running $word" else "Нет активных", radar)
+
     }
 }
 
